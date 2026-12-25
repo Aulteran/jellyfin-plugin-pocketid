@@ -8,10 +8,13 @@ independently of whoever built it.
 | 1. Foundation and test lab | Done | 2026-12-25: `lab.py all` and `lab.py verify` from a clean lab on Jellyfin 12.0. 14 script, 24 unit and 18 lab tests passed |
 | 2. Linking and sign-in | Done | 2026-12-25: `lab.py verify` from a clean lab on Jellyfin 12.0. 16 script, 251 unit and 38 lab tests passed |
 | 3. SCIM | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 396 unit tests passed, and 55 lab tests on each Jellyfin version |
-| 4. Sign-out and passwords | In progress | |
-| 5. Admin page, guides and profile pictures | Planned | |
+| 4. Sign-out and passwords | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 512 unit tests passed, and 82 lab tests on each Jellyfin version |
+| 5. Admin page, guides and profile pictures | In progress | |
 | 6. Independent security review | Planned | |
 | 7. Release preparation, update runbook, then the README marked complete | Planned | |
 
 Known limits: tested only on macOS with Apple silicon. No published checksum was found for the
 Jellyfin and ffmpeg archives used by the lab.
+
+When many people lose access in one change, Pocket ID 3.4.0 does not send a logout for each of them.
+In the lab this began at 8 people. The next SCIM sync signs the others out, so SCIM is needed too.
