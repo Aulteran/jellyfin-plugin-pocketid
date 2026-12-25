@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Xunit.Abstractions;
 
@@ -26,10 +27,16 @@ public abstract class UpdateTest(ITestOutputHelper output) : PasswordWithoutPlug
     protected async Task<JsonObject> SnapshotAsync(string viewer)
     {
         var token = await AdminTokenAsync();
-        var users = new JsonObject();
+        var (users, pictures) = (new JsonObject(), new JsonObject());
         foreach (var user in (await GetAsync("/Users"))!.AsArray())
         {
-            users[Text(user!["Id"])] = Still(user);
+            var id = Text(user!["Id"]);
+            users[id] = Still(user);
+            if (user["PrimaryImageTag"] is not null)
+            {
+                // The tag is only in the database. The file itself is in another folder.
+                pictures[id] = Convert.ToHexString(SHA256.HashData(await Lab.Http.GetByteArrayAsync($"{Lab.JellyfinUrl}/UserImage?userId={id}")));
+            }
         }
 
         var history = new JsonObject();
@@ -41,6 +48,7 @@ public abstract class UpdateTest(ITestOutputHelper output) : PasswordWithoutPlug
         return new JsonObject
         {
             ["users"] = users,
+            ["pictures"] = pictures,
             ["history"] = history,
             ["settings"] = await GetAsync("/PocketId/admin/settings"),
             ["links"] = Still((await GetAsync("/PocketId/admin/links"))!),
@@ -181,6 +189,7 @@ public class BeforeUpdateTests(ITestOutputHelper output) : UpdateTest(output)
         await AssertSessionsAsync(file);
         await AssertPasswordsAsync(file);
         file["before"] = await SnapshotAsync(memberUser);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(Convert.FromBase64String(Green))), Text(file["before"]!["pictures"]![memberUser]));
         await File.WriteAllTextAsync(UpdateFile, file.ToJsonString());
         Evidence($"left behind with Jellyfin {await VersionAsync()}: {file["before"]!["users"]!.AsObject().Count} users, 4 links, one library limit, "
             + "a film watched and one half watched, a picture set by hand, an account closed by the plugin and one by hand, a refused password, two sessions");
@@ -249,7 +258,9 @@ public class AfterUpdateTests(ITestOutputHelper output) : UpdateTest(output)
         await SetGroupAsync(Text(member["subject"]), member: true);
         await SyncNowAsync(provider);
         Assert.False(await IsDisabledAsync(user));
-        AssertSame(file["before"]!["users"]![user]!, (await SnapshotAsync(user))["users"]![user]!);
+        var after = await SnapshotAsync(user);
+        AssertSame(file["before"]!["users"]![user]!, after["users"]![user]!);
+        AssertSame(file["before"]!["pictures"]![user]!, after["pictures"]![user]!);
         Evidence("sign-out: one browser alone, then everywhere after losing access; back with the same limit and picture");
 
         await SetModeAsync("RefuseEveryone");
