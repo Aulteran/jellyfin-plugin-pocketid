@@ -113,7 +113,7 @@ function option(value, text) {
     return made;
 }
 
-const when = date => new Date(date).toLocaleString();
+const when = date => new Date(date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function (view) {
     const find = id => view.querySelector(`#${id}`);

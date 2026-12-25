@@ -129,6 +129,14 @@ Seen in Phase 3, with the plugin itself as the receiver:
 - Someone disabled in Pocket ID is sent as `active: false` with the data from **our** list, so the list has
   to return what was sent. Their Pocket ID session ends too.
 - A client restricted to no group at all makes Pocket ID delete every listed user.
+- By itself Pocket ID syncs five minutes after the **last** change, so each further change waits again, and once an hour. Read in
+  `internal/scimsync/actor.go`.
+- SCIM has to be turned on once for all of Pocket ID (Configuration, Features). Turning it on for a client does not sync yet.
+
+## Jellyfin's own backup
+
+`POST /Backup/Create` with everything selected, on 12.4: nothing from the plugin's data folder was in the file. So the
+[recovery guide](RECOVERY.md#back-up) says to copy the folder separately.
 
 ## Jellyfin's row version of the "disabled" setting
 

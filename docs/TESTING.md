@@ -76,6 +76,8 @@ and for every new Jellyfin version:
 3. Open a confirmation. Escape must close it without doing anything.
 4. In Pocket ID, give the client a second group whose friendly name is `<img src=x onerror=alert(1)>`, and sync. The page must show it as text.
 5. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
+6. Follow [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, `load-plugin`, not `all`), with a new
+   group and client made in Pocket ID's pages. The names of the buttons there change with Pocket ID's versions.
 
 ## Helpers
 

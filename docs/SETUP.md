@@ -1,0 +1,182 @@
+# Setting it up
+
+This guide connects one Jellyfin server to one Pocket ID. It takes about half an hour. Do the steps in this
+order.
+
+> This plugin is unofficial and still in development. There is no release. Try it on a test server first, and
+> [back up](RECOVERY.md#back-up) Jellyfin before you begin.
+
+**The idea.** In Pocket ID you have a group, for example "Family". Whoever is in it gets a Jellyfin account and
+signs in with Pocket ID. Whoever leaves it is signed out, and their Jellyfin account is disabled. The plugin
+never deletes an account.
+
+## Before you begin
+
+You need:
+
+- **Jellyfin 12.0 or later.** The plugin was tested with 12.0 and 12.4.
+- **Pocket ID 3.4.0 or later**, and an administrator account there. The names of buttons below are from 3.4.0.
+- **HTTPS addresses for both**, for example `https://jellyfin.example.com` and `https://id.example.com`. Plain
+  HTTP works only for `localhost`.
+- **Both servers can reach each other** at these addresses. Jellyfin asks Pocket ID about sign-ins, and Pocket
+  ID tells Jellyfin about people.
+- **The plugin**, installed in Jellyfin. To build it from this repository, see [The lab](LAB.md). Unpack the zip
+  into a new folder `PocketId_<version>` in Jellyfin's plugins folder, for example
+  `/config/plugins/PocketId_0.1.0.0` in a container, and restart Jellyfin.
+
+## 1. Choose a recovery administrator
+
+This is your way in when Pocket ID does not work. Use an account that nobody uses every day:
+
+1. In Jellyfin, open Dashboard, **Users**, and add a user, for example `recovery`.
+2. Give it a **long random password**, and keep that where you can find it without Jellyfin and Pocket ID.
+3. On the user's page, turn on **Allow this user to manage the server** and save. Leave **Failed login tries
+   before user is locked out** at -1. With a limit, anybody who knows the name could lock this account.
+4. Sign in with it once, to see that it works.
+
+It must never be linked to Pocket ID. The plugin refuses that.
+
+## 2. Prepare Pocket ID
+
+1. **Turn on SCIM.** Open **Configuration**, **Features**, and turn on **SCIM provisioning**. Without this, the
+   **SCIM** tab in step 6 is missing.
+2. **Make a group.** Open **Groups**, **Add group**. Type a friendly name, for example `Family`. Pocket ID fills
+   in the name, `family`. Write down the **name**.
+3. **Add the people** who may use Jellyfin, on the group's **Members** tab. Add yourself too, if you want to
+   sign in with Pocket ID.
+4. **Add a client.** Open **Clients**, **Add client**. Call it `Jellyfin`, leave the type at **Confidential**,
+   and leave the callback URL empty for now. Pocket ID now shows a **client secret**, and only until you leave
+   the page. Copy it right away.
+5. **Restrict the client.** On the client's page, open **Access**, choose **Selected groups**, then **Allow
+   groups**, and allow **exactly the group from above** and no other. Pocket ID sends Jellyfin only the people
+   and groups that are allowed here.
+
+## 3. Fill in the settings in Jellyfin
+
+Open the Dashboard. In the menu on the left, under Plugins, choose **Pocket ID**. Fill in **Settings**:
+
+| Field | Enter |
+|---|---|
+| Jellyfin's public address | What people type to open Jellyfin, for example `https://jellyfin.example.com` |
+| Pocket ID's address | For example `https://id.example.com`. On the client's page it is called **Issuer** |
+| Client ID | From the client's page |
+| Client secret | From step 2 |
+| Group name | The group's **name**, such as `family`, not its friendly name |
+| Group ID | Leave it empty for now |
+| Recovery administrator | The account from step 1 |
+
+Click **Test the connection**, and then **Save settings**. The test does not check the client ID and secret. The
+first sign-in does.
+
+## 4. Give Pocket ID the addresses
+
+The plugin's page now shows three addresses under **Addresses for Pocket ID**. On the client's page in Pocket
+ID, under **General**:
+
+1. Under **Redirects**, enter the **Callback URL** and click **Add**.
+2. Under **Security**, turn on **PKCE**. The plugin uses it, so nothing without it needs to be accepted.
+3. Open **Advanced** and enter the **Back-channel logout URL**.
+4. Leave **Requires pushed authorization requests** off. The plugin does not use them, and signing in would
+   fail.
+5. **Save**. Leave everything else as it is.
+
+You need the SCIM endpoint in step 6.
+
+## 5. Link the accounts that people already have
+
+**Do this before step 6.** If somebody already has a Jellyfin account, link it now. Otherwise they get a second,
+empty account. If the two usernames are the same, they get nothing and have to wait for you, because the plugin
+never takes over an account by its name.
+
+1. In Pocket ID, open **Users** and then the person. The **user ID** is the last part of the page's address.
+2. On the plugin's page, under **Linked accounts**, choose the Jellyfin account, paste the user ID and click
+   **Link**.
+
+Look twice: whoever you link gets that account with everything in it. Accounts of people who are not in Pocket
+ID stay as they are.
+
+## 6. Turn on syncing (SCIM)
+
+**This is a required part.** Syncing creates the accounts, and it is what disables an account when somebody
+leaves the group. Signing people out also works without it, but not always: see [What to
+expect](#what-to-expect).
+
+1. On the plugin's page, under **Sync from Pocket ID**, click **Create the token**. It is shown only now.
+2. On the client's page in Pocket ID, open **SCIM**. Enter the **SCIM endpoint** and the token. Leave **Sync
+   groups** on and **Skip certificate verification** off. Click **Enable provisioning**.
+3. Click **Sync now**. This first sync only tells Jellyfin about your group.
+4. Load the plugin's page again. Under **Groups that Pocket ID has sent**, find your group, click **Use this
+   group** and confirm.
+5. In Pocket ID, click **Sync now** once more. Now the accounts are created. After this Pocket ID syncs by
+   itself: five minutes after your last change, and once an hour.
+
+Step 4 is needed because syncing sends the group's ID and not its name. **Until you choose the group, syncing
+gives nobody access.**
+
+Use each token for **one** Pocket ID client only. Two clients with the same token would undo each other's work.
+
+## 7. Try it
+
+1. On the plugin's page, look at **Needs your attention** and **People waiting for you**. If somebody waits,
+   link an account to them or give them another username. Until then Pocket ID reports each sync as failed,
+   although everybody else is dealt with.
+2. Under **Button on the login page**, click **Add the button**. It goes in front of the text that you may have
+   there, which stays.
+3. Open Jellyfin in a private browser window, click **Sign in with Pocket ID**, and sign in as somebody from the
+   group. The first time, Pocket ID asks whether Jellyfin may use the account.
+4. Take that person out of the group in Pocket ID and click **Sync now** on the client's **SCIM** tab. In
+   Jellyfin they are signed out, which an open page shows at the next click, and their account is disabled. Put
+   them back and sync again: the same account is enabled again.
+
+A new account can see all libraries. Change that on the user's page in Jellyfin. The plugin keeps your changes.
+
+For TVs and apps, see [Quick Connect](QUICK-CONNECT.md).
+
+## 8. Turn off passwords, if you want to
+
+You can leave this as it is. If you want people to use only Pocket ID, wait until everybody has signed in with
+it once. Then, under **Jellyfin passwords**, choose who may still use a password. The page lists the accounts
+that are not linked, other administrators too: they will not be able to sign in at all. The recovery
+administrator can always use a password.
+
+This signs nobody out. Sessions that are open stay open.
+
+## What to expect
+
+| In Pocket ID you | In Jellyfin |
+|---|---|
+| add somebody to the group | They get an account at the next sync, or when they sign in if that is earlier |
+| take somebody out of the group, disable or delete them | They are signed out, usually within seconds. The account is disabled at the next sync |
+| put them back | The same account is enabled again |
+| rename somebody | The Jellyfin username stays |
+
+The next sync is five minutes after your last change in Pocket ID, or at once if you click **Sync now**.
+
+Three limits you should know:
+
+- **Many people at once.** If about eight people or more lose access in one change, Pocket ID 3.4.0 does not
+  tell Jellyfin about all of them at once. The others are signed out at the next sync. Click **Sync now** after
+  such a change.
+- **Passwords until the next sync.** Somebody who has just lost access cannot sign in with Pocket ID any more.
+  If their Jellyfin password is allowed, they can use that until the next sync disables the account.
+- **Jellyfin administrators.** A linked administrator who loses access is signed out but not disabled, so that
+  you cannot lock yourself out. The plugin's page shows a warning. Until you act, they can still use a password
+  if it is allowed.
+
+An account that you disabled by hand in Jellyfin stays disabled, whatever Pocket ID says.
+
+## If something does not work
+
+| You see | Try |
+|---|---|
+| "Pocket ID is not available" | **Test the connection** on the plugin's page. Jellyfin's server must reach Pocket ID at its public address |
+| "Jellyfin could not confirm the answer from Pocket ID" | The client ID or secret is wrong. Make a new secret under **Credentials** and save it in the settings. Also check both servers' clocks |
+| Pocket ID says "You're not allowed to access this service" | The person is not in the group, or the group is not allowed under **Access** |
+| "Your Pocket ID account does not have access to Jellyfin" | **Group name** is wrong. It needs the group's name, not its friendly name |
+| Pocket ID says that the callback URL is wrong | Copy the callback URL again. It must be exactly the same |
+| "Wrong address" or "Please start again" | Open Jellyfin at the public address from the settings, not at an IP address |
+| "An administrator has to help" | The username is taken. See **People waiting for you** |
+| Pocket ID says "SCIM sync failed" | See the last problem under **Sync from Pocket ID** on the plugin's page |
+| Nobody gets an account | No group is chosen under **Groups that Pocket ID has sent**, or it is another one |
+
+If you cannot get in at all, see [Recovery](RECOVERY.md).
