@@ -8,7 +8,7 @@ python3 scripts/lab.py --jellyfin 12.0,12.4 verify      # or `verify` alone, for
 
 | Tests | Need | What they cover |
 |---|---|---|
-| `scripts/test_scripts.py` | Python | Safety rules of the lab scripts, packaging |
+| `scripts/test_scripts.py` | Python | Safety rules of the lab scripts, packaging, licences, the repository file, the workflows |
 | `tests/Jellyfin.Plugin.PocketId.Tests` | .NET | Plugin code, with a fake Jellyfin and the fake issuer |
 | `tests/Jellyfin.Plugin.PocketId.LabTests` | Running lab | Real Jellyfin and Pocket ID |
 
@@ -41,6 +41,15 @@ without a filter. `verify` runs the rounds in this order:
 | `Stopped` | Jellyfin runs without the plugin. Accounts are changed by hand |
 | `AfterStop` | The plugin is back |
 | `Logs` | Last: searches Jellyfin's logs for every secret the earlier rounds saw |
+
+After these rounds, `verify` installs and updates. The commands are in [The lab](LAB.md#use-it):
+
+| `Lab=` | When |
+|---|---|
+| `Installed` | `install-test`: the plugin came from a catalogue into a Jellyfin that never had it |
+| `BeforeUpdate` | `install-test` with the older plugin, `update-test` with the older Jellyfin. Leaves people, links, limits, sessions, refused passwords and more, and writes down how it all was |
+| `AfterUpdate` | Compares everything, then uses it: signing in and out, SCIM, passwords, playback, a library scan. The script then looks for errors in Jellyfin's log |
+| `AfterRestore` | `update-test`: the older Jellyfin runs again, with the backup |
 
 A round in which no test runs fails. `verify` proves that first, with a round that does not exist.
 
@@ -78,7 +87,7 @@ and for every new Jellyfin version:
    focus must be back on the button.
 4. In Pocket ID, give the client a second group whose friendly name is `<img src=x onerror=alert(1)>`, and sync. The page must show it as text.
 5. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
-6. Follow [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, `load-plugin`, not `all`), with a new
+6. Follow [Installing](INSTALL.md) and [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, not `all`), with a new
    group and client made in Pocket ID's pages. The names of the buttons there change with Pocket ID's versions.
 
 To see a picture in Jellyfin's own pages: sign in with Pocket ID, change the picture in Pocket ID, sign in again and look at the user menu.

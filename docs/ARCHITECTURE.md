@@ -4,7 +4,7 @@ This is an unofficial plugin. It is not part of the Jellyfin or Pocket ID projec
 
 **State now:** in the lab, people can sign in with Pocket ID, accounts can be linked, Pocket ID can
 create, disable and enable accounts over SCIM and sign people out, and passwords can be refused. There is an
-admin page and a login button. It has not been reviewed or released. This page records what is built and what the later
+admin page and a login button. It is not released yet. This page records what is built and what the later
 parts must respect.
 
 ## Repository
@@ -13,9 +13,11 @@ parts must respect.
 |---|---|
 | `src/Jellyfin.Plugin.PocketId` | The plugin, and `meta.json`, which Jellyfin reads |
 | `build/PluginDependencies.props` | The plugin's dependencies, shared with the probe plugin |
-| `Directory.Build.props` | Warnings as errors, plugin version, target ABI |
+| `Directory.Build.props` | Warnings as errors. Reads the plugin version from `meta.json` |
 | `Directory.Packages.props` | Exact package versions. `packages.lock.json` files pin the rest |
-| `scripts` | The [lab](LAB.md) and packaging |
+| `scripts` | The [lab](LAB.md), packaging and the files of a [release](RELEASING.md) |
+| `licenses`, `THIRD-PARTY-NOTICES.md` | The licences of what is in the zip |
+| `.github/workflows` | [Automated builds](RELEASING.md#the-automated-builds) |
 | `tests` | See [Testing](TESTING.md) |
 
 ## Parts
@@ -587,11 +589,17 @@ licence and the third-party notices. Building the same commit again gives the sa
 - Jellyfin loads every DLL in the package at start and disables the plugin if one fails.
 - Jellyfin writes the plugin's state into the installed `meta.json`. Replace the whole folder when
   updating by hand.
-- The version is in both `Directory.Build.props` and `meta.json`. A unit test compares them.
+- The version is in `meta.json` and nowhere else. Packaging stops if the newest entry of `CHANGELOG.md` or the compiled plugin has another
+  one, and puts that entry into the `meta.json` of the zip.
+- `scripts/release.py` makes the repository file that Jellyfin's catalogue reads. See [Making a release](RELEASING.md).
+- The zip is a plugin folder: catalogue and by-hand installs unpack the same file. See [Installing and updating](INSTALL.md).
 - The plugin ID in `Plugin.cs` and `meta.json` must never change.
 
 ## Licences
 
 The source is MIT. The compiled plugin links to Jellyfin's GPL-3.0-only packages, so the package is
 distributed under the GNU GPL version 3. The libraries in it are Apache-2.0 and MIT; see
-[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). The complete texts are in `licenses/`, unchanged, and in the zip.
+
+Packaging compares the DLLs with the table in that file. A new library, or a new version of one, stops the build until somebody has looked
+at its licence and notices and has updated the table.

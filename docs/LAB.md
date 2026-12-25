@@ -58,8 +58,10 @@ installs the plugin, restarts Jellyfin, checks that the plugin is active and giv
 | Command | What it does |
 |---|---|
 | `all` | See above |
-| `verify` | Builds, then runs every test including the [assumption probes](ASSUMPTIONS.md) from clean data. Stops the servers |
+| `verify` | Builds, then runs every test including the [assumption probes](ASSUMPTIONS.md) from clean data, `install-test` and `update-test`. Stops the servers |
 | `rounds`, `unit-tests` | Parts of `verify`, without building |
+| `install-test` | Installs the plugin from a catalogue on localhost, then updates an older version of it. Needs a `build` first. Stops the servers |
+| `update-test` | Updates Jellyfin itself, with its data, and goes back with a backup: `--jellyfin 12.0,12.4 update-test`. Needs a `build` first. Stops the servers |
 | `start`, `stop`, `status` | Start, stop or list the two servers and the HTTPS proxy |
 | `reset` | Delete the lab's data. Refuses while a server runs |
 | `seed` | Finish the setup of both servers and create the test data |
@@ -73,7 +75,11 @@ installs the plugin, restarts Jellyfin, checks that the plugin is active and giv
 Options go before the command. `--jellyfin 12.4` picks another Jellyfin; each version has its own
 data. Jellyfin uses port 18096, its HTTPS proxy 18443 and Pocket ID ports 18411 and 18414. Change them with
 `POCKETID_LAB_JELLYFIN_PORT`, `POCKETID_LAB_HTTPS_PORT`, `POCKETID_LAB_POCKETID_PORT` and `POCKETID_LAB_CLUSTER_PORT`, then
-`reset`, because the addresses are stored in the data.
+`reset`, because the addresses are stored in the data. The catalogue of `install-test` uses 18480 (`POCKETID_LAB_CATALOGUE_PORT`).
+
+`--package ZIP` tests a finished zip, such as the one of a release, instead of building one: with `rounds`, `install-test`, `update-test`
+or `load-plugin`. `--older-package ZIP` is the one that `install-test` updates. Without it, that is the same plugin with the version
+0.9.0.0 written on it, which shows that an update keeps everything but not that this version reads the data of a real older one.
 
 ### Two at once
 
@@ -87,9 +93,9 @@ python3 scripts/lab.py --jellyfin 12.0,12.4 --serial verify    # one part after 
 ```
 
 `verify` builds once. Then the script tests, the unit tests and each version's lab rounds run at the
-same time, every line of output starting with its part's name. All parts finish even if one fails, and
-one failure fails the whole. On 2026-12-25 both commands gave the same result for every test, in 1 minute
-and 2 minutes.
+same time, every line of output starting with its part's name. After them come `install-test` on each version and, with two versions,
+`update-test`, also side by side. For that it uses one more instance, here the third. All parts that run at the same time finish even if one fails, and
+one failure fails the whole. If one of the first fails, installing and updating are left out. On 2026-12-25 the first command took 7 to 8 minutes, one of them for installing and updating.
 
 ## What is in it
 

@@ -12,7 +12,8 @@ closed.
    The rest of your text stays. If you changed the button by hand, remove it under Dashboard, **Branding**.
 5. **Stop syncing.** In Pocket ID, open the client's **SCIM** tab and click **Disable provisioning**. Then, on
    the plugin's page, click **Revoke the token**.
-6. **Remove the plugin** under Dashboard, **Plugins**, and restart Jellyfin.
+6. **Remove the plugin** under Dashboard, **Plugins**, and restart Jellyfin. If you installed it from the catalogue, you can also remove
+   its address under **Manage Repositories**.
 7. **Delete what is left**, if you do not want to come back: the folder `pocketid` in Jellyfin's data folder,
    which holds the client secret, and the client in Pocket ID.
 
