@@ -1,0 +1,203 @@
+using System.Text.Json.Serialization;
+using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.SignIn;
+using Jellyfin.Plugin.PocketId.State;
+using MediaBrowser.Common.Api;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.PocketId.Admin;
+
+/// <summary>What Jellyfin administrators can see and change. The client secret goes in and never comes out.</summary>
+/// <param name="store">The stored state.</param>
+/// <param name="accounts">The accounts.</param>
+/// <param name="logger">The logger.</param>
+[Route("PocketId/admin")]
+[SecureResponse]
+public sealed class AdminController(StateStore store, AccountService accounts, ILogger<AdminController> logger) : ControllerBase
+{
+    /// <summary>Says whether the plugin can work. Answers even when the stored data is damaged.</summary>
+    /// <returns>The status.</returns>
+    [HttpGet("status")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public IActionResult Status() => Ok(new StatusResponse
+    {
+        Store = store.Condition.ToString(),
+        IsSetUp = store.Condition == StoreCondition.Ready && store.Current.Settings is not null,
+    });
+
+    /// <summary>Gets the settings without the client secret.</summary>
+    /// <returns>The settings.</returns>
+    [HttpGet("settings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetSettings() => RunAsync(() =>
+    {
+        var settings = store.Current.Settings;
+        return Task.FromResult<IActionResult>(Ok(new SettingsResponse
+        {
+            PublicUrl = settings?.PublicUrl,
+            IssuerUrl = settings?.IssuerUrl,
+            ClientId = settings?.ClientId,
+            HasClientSecret = settings is not null,
+            GroupName = settings?.GroupName,
+            RecoveryAdminId = settings?.RecoveryAdminId,
+        }));
+    });
+
+    /// <summary>Replaces the settings.</summary>
+    /// <param name="body">The settings. Leave the secret out to keep it.</param>
+    /// <returns>Nothing, or what is wrong by field name.</returns>
+    [HttpPut("settings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [RequestSizeLimit(16384)]
+    public Task<IActionResult> PutSettings([FromBody] SettingsRequest? body) => RunAsync(async () =>
+    {
+        if (body is null)
+        {
+            return Refuse(Refusal.BadRequest);
+        }
+
+        var input = new SettingsInput(
+            body.PublicUrl, body.IssuerUrl, body.ClientId, body.ClientSecret, body.GroupName, body.RecoveryAdminId);
+        try
+        {
+            await accounts.SaveSettingsAsync(stored =>
+                SettingsRules.TryCreate(input, stored, out var settings, out var problems)
+                    ? settings
+                    : throw new InvalidSettingsException(problems)).ConfigureAwait(false);
+        }
+        catch (InvalidSettingsException exception)
+        {
+            return BadRequest(new { errors = exception.Problems });
+        }
+
+        Log.SettingsChanged(logger);
+        return NoContent();
+    });
+
+    /// <summary>Lists the links.</summary>
+    /// <returns>The links.</returns>
+    [HttpGet("links")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetLinks() => RunAsync(() => Task.FromResult<IActionResult>(Ok(store.Current.Links.Select(l => new LinkEntry
+    {
+        Issuer = l.Person.Issuer,
+        Subject = l.Person.Subject,
+        Username = l.Username,
+        UserId = l.UserId,
+        LinkedAt = l.LinkedAt,
+        CreatedByPlugin = l.CreatedByPlugin,
+        Access = l.Access.ToString(),
+        DisabledByPlugin = l.DisabledByPlugin,
+    }))));
+
+    /// <summary>Links a Jellyfin user to a Pocket ID user of the configured issuer.</summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <param name="body">The Pocket ID user ID.</param>
+    /// <returns>Nothing.</returns>
+    [HttpPut("links/{userId:guid}")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [RequestSizeLimit(4096)]
+    public Task<IActionResult> PutLink(Guid userId, [FromBody] PersonRequest? body) => RunAsync(async () =>
+    {
+        if (FindPerson(body?.Subject) is not { } person)
+        {
+            return Refuse(Refusal.BadRequest);
+        }
+
+        await accounts.LinkAsync(person, null, userId, proof: null).ConfigureAwait(false);
+        return NoContent();
+    });
+
+    /// <summary>Removes a link and ends the sessions started with it.</summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <returns>Nothing.</returns>
+    [HttpDelete("links/{userId:guid}")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> DeleteLink(Guid userId) => RunAsync(async () =>
+    {
+        await accounts.UnlinkAsync(userId).ConfigureAwait(false);
+        return NoContent();
+    });
+
+    /// <summary>Lists the people who wait for a decision.</summary>
+    /// <returns>The people.</returns>
+    [HttpGet("waiting")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetWaiting() => RunAsync(() => Task.FromResult<IActionResult>(Ok(store.Current.Waiting.Select(w => new WaitingEntry
+    {
+        Issuer = w.Person.Issuer,
+        Subject = w.Person.Subject,
+        Username = w.Username,
+        Reason = w.Reason.ToString(),
+        Since = w.Since,
+    }))));
+
+    /// <summary>
+    /// Creates an account with another name for a waiting person. To give them an existing account
+    /// instead, use <see cref="PutLink"/>.
+    /// </summary>
+    /// <param name="body">The Pocket ID user ID and the new Jellyfin username.</param>
+    /// <returns>The Jellyfin user ID.</returns>
+    [HttpPost("waiting/create")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [RequestSizeLimit(4096)]
+    public Task<IActionResult> CreateWaiting([FromBody] PersonRequest? body) => RunAsync(async () =>
+    {
+        if (FindPerson(body?.Subject) is not { } person || body!.Username is not { Length: > 0 } username)
+        {
+            return Refuse(Refusal.BadRequest);
+        }
+
+        var userId = await accounts.CreateForWaitingAsync(person, username).ConfigureAwait(false);
+        return Ok(new { userId });
+    });
+
+    /// <summary>Forgets a waiting person.</summary>
+    /// <param name="body">The Pocket ID user ID.</param>
+    /// <returns>Nothing.</returns>
+    [HttpPost("waiting/dismiss")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [RequestSizeLimit(4096)]
+    public Task<IActionResult> DismissWaiting([FromBody] PersonRequest? body) => RunAsync(async () =>
+    {
+        if (FindPerson(body?.Subject) is not { } person)
+        {
+            return Refuse(Refusal.BadRequest);
+        }
+
+        await accounts.DismissWaitingAsync(person).ConfigureAwait(false);
+        return NoContent();
+    });
+
+    private static ObjectResult Refuse(Refusal refusal) => new(new RefusalResponse
+    {
+        Error = refusal.Code,
+        Title = refusal.Title,
+        Message = refusal.Message,
+    }) { StatusCode = refusal.Status };
+
+    private static async Task<IActionResult> RunAsync(Func<Task<IActionResult>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (Refusal.From(exception) is not null)
+        {
+            return Refuse(Refusal.From(exception)!);
+        }
+    }
+
+    private PersonKey? FindPerson(string? subject) =>
+        PersonKey.IsValidSubject(subject) && store.Current.Settings is { } settings
+            ? new PersonKey(settings.IssuerUrl, subject!)
+            : null;
+
+    private sealed class InvalidSettingsException(Dictionary<string, string> problems) : Exception
+    {
+        public Dictionary<string, string> Problems { get; } = problems;
+    }
+}
