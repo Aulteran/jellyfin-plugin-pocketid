@@ -1,0 +1,114 @@
+using System.Net;
+
+namespace Jellyfin.Plugin.PocketId.Accounts;
+
+/// <summary>A Jellyfin user as the plugin sees it.</summary>
+/// <param name="Id">The user ID.</param>
+/// <param name="Name">The username.</param>
+/// <param name="IsAdministrator">Whether the user is an administrator.</param>
+/// <param name="IsDisabled">Whether the account is disabled.</param>
+/// <param name="HasPassword">Whether a password is stored. Without one, Jellyfin accepts an empty password.</param>
+/// <param name="PasswordProviderId">The authentication provider.</param>
+public sealed record JellyfinUser(
+    Guid Id, string Name, bool IsAdministrator, bool IsDisabled, bool HasPassword, string PasswordProviderId);
+
+/// <summary>The browser a session belongs to.</summary>
+/// <param name="DeviceId">The web client's device ID.</param>
+/// <param name="DeviceName">The browser's name.</param>
+/// <param name="Address">The client's address as Jellyfin resolved it.</param>
+public sealed record ClientDevice(string DeviceId, string DeviceName, IPAddress Address);
+
+/// <summary>A new Jellyfin session.</summary>
+/// <param name="ServerId">Jellyfin's server ID.</param>
+/// <param name="AccessToken">The access token.</param>
+public sealed record NewSession(string ServerId, string AccessToken)
+{
+    /// <summary>Leaves the token out.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(NewSession);
+}
+
+/// <summary>Why Jellyfin does not let a user in.</summary>
+public enum SignInRefusal
+{
+    /// <summary>The account is disabled.</summary>
+    AccountDisabled,
+
+    /// <summary>The user may not connect from outside the local network.</summary>
+    RemoteAccess,
+
+    /// <summary>The user's access schedule does not allow this hour.</summary>
+    Schedule,
+
+    /// <summary>The user has too many sessions, or may not use this device.</summary>
+    SessionNotAllowed,
+}
+
+/// <summary>Jellyfin did not start the session.</summary>
+/// <param name="refusal">Why.</param>
+public sealed class SignInRefusedException(SignInRefusal refusal) : Exception($"Jellyfin refused the session: {refusal}.")
+{
+    /// <summary>Gets why.</summary>
+    public SignInRefusal Refusal { get; } = refusal;
+}
+
+/// <summary>The few things the plugin does to Jellyfin. Small, so that tests can stop it at any step.</summary>
+public interface IJellyfinServer
+{
+    /// <summary>Finds a user by ID.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <returns>The user, or null.</returns>
+    JellyfinUser? Find(Guid id);
+
+    /// <summary>Finds a user by name the way Jellyfin compares names, without regard to case.</summary>
+    /// <param name="name">The username.</param>
+    /// <returns>The user, or null.</returns>
+    JellyfinUser? FindByName(string name);
+
+    /// <summary>Creates a user. Jellyfin makes it enabled and without a password.</summary>
+    /// <param name="name">The username.</param>
+    /// <returns>The user ID.</returns>
+    Task<Guid> CreateAsync(string name);
+
+    /// <summary>In one step, disables a new account, gives it a random password and all libraries.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <returns>A task.</returns>
+    Task SecureNewAccountAsync(Guid id);
+
+    /// <summary>Renames a user.</summary>
+    /// <param name="user">The user.</param>
+    /// <param name="name">The new name.</param>
+    /// <returns>A task.</returns>
+    Task RenameAsync(JellyfinUser user, string name);
+
+    /// <summary>Enables or disables an account and changes nothing else.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <param name="disabled">Whether to disable it.</param>
+    /// <returns>A task.</returns>
+    Task SetDisabledAsync(Guid id, bool disabled);
+
+    /// <summary>Makes the checks that Jellyfin makes for a password but not in <c>AuthenticateDirect</c>.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <param name="address">The client's address.</param>
+    /// <returns>Why the user may not sign in, or null.</returns>
+    SignInRefusal? CheckSignIn(Guid id, IPAddress address);
+
+    /// <summary>Starts a session.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <param name="device">The browser.</param>
+    /// <returns>The session.</returns>
+    /// <exception cref="SignInRefusedException">Jellyfin does not allow the session.</exception>
+    Task<NewSession> StartSessionAsync(Guid id, ClientDevice device);
+
+    /// <summary>Checks whether a session's access token still works.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <param name="tokenHash">The token's hash, from <see cref="Secrets.Hash"/>.</param>
+    /// <returns>Whether the session exists.</returns>
+    bool SessionExists(Guid userId, string tokenHash);
+
+    /// <summary>Ends a session, if it exists.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <param name="tokenHash">The token's hash.</param>
+    /// <returns>A task.</returns>
+    Task EndSessionAsync(Guid userId, string tokenHash);
+}

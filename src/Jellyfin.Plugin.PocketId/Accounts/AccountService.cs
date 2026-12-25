@@ -1,0 +1,446 @@
+using System.Collections.Immutable;
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.PocketId.State;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.PocketId.Accounts;
+
+/// <summary>A person whose ID token has been checked and who is in the group.</summary>
+/// <param name="Person">Who they are.</param>
+/// <param name="Username">Their Pocket ID username, if it was sent.</param>
+/// <param name="SessionId">Their Pocket ID session, if it was sent.</param>
+public sealed record PocketIdIdentity(PersonKey Person, string? Username, string? SessionId);
+
+/// <summary>Why the plugin did not do what was asked.</summary>
+public enum AccountProblem
+{
+    /// <summary>The person has to wait for an administrator.</summary>
+    Waiting,
+
+    /// <summary>A person disabled the Jellyfin account by hand.</summary>
+    AccountDisabled,
+
+    /// <summary>The Jellyfin user does not exist.</summary>
+    UserNotFound,
+
+    /// <summary>The Jellyfin user is already linked.</summary>
+    UserAlreadyLinked,
+
+    /// <summary>The person already has a linked account.</summary>
+    PersonAlreadyLinked,
+
+    /// <summary>The Jellyfin user is the recovery administrator.</summary>
+    RecoveryAdmin,
+
+    /// <summary>The user cannot be the recovery administrator.</summary>
+    NotSuitableForRecovery,
+
+    /// <summary>There is no such waiting person or link.</summary>
+    NotFound,
+
+    /// <summary>The username is taken or not allowed.</summary>
+    UsernameNotUsable,
+
+    /// <summary>The link or access was removed while the person was signing in.</summary>
+    AccessChanged,
+}
+
+/// <summary>The request was understood and refused.</summary>
+/// <param name="problem">Why.</param>
+public sealed class AccountProblemException(AccountProblem problem) : Exception($"Refused: {problem}.")
+{
+    /// <summary>Gets why.</summary>
+    public AccountProblem Problem { get; } = problem;
+}
+
+/// <summary>
+/// Creates, links and enables Jellyfin accounts. Everything that changes an account or a link goes
+/// through one gate, one at a time, so two requests can never act on the same half-finished state.
+/// </summary>
+/// <param name="store">The stored state.</param>
+/// <param name="server">Jellyfin.</param>
+/// <param name="time">The clock.</param>
+/// <param name="logger">The logger.</param>
+public sealed partial class AccountService(
+    StateStore store, IJellyfinServer server, TimeProvider time, ILogger<AccountService> logger) : IDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    /// <summary>Finds or creates the account of someone who has just proved who they are.</summary>
+    /// <param name="identity">The person.</param>
+    /// <returns>The Jellyfin user ID.</returns>
+    /// <exception cref="AccountProblemException">The person cannot use an account now.</exception>
+    public Task<Guid> PrepareSignInAsync(PocketIdIdentity identity) => LockedAsync(async () =>
+    {
+        var person = identity.Person;
+        var link = store.Current.LinkOf(person);
+        if (link is not null && server.Find(link.UserId) is null)
+        {
+            // An administrator deleted the account. The person still has access, so they start again.
+            Log.LinkedUserGone(logger, link.UserId);
+            store.Update(s => s.WithoutLink(person).WithoutSetup(person));
+            link = null;
+        }
+
+        if (link is null || store.Current.Setups.Any(s => s.Person == person))
+        {
+            return await CreateAsync(person, identity.Username).ConfigureAwait(false);
+        }
+
+        if (server.Find(link.UserId)!.IsDisabled)
+        {
+            if (!link.DisabledByPlugin)
+            {
+                throw new AccountProblemException(AccountProblem.AccountDisabled);
+            }
+
+            await server.SetDisabledAsync(link.UserId, false).ConfigureAwait(false);
+            Log.EnabledAgain(logger, link.UserId);
+        }
+
+        var updated = link with
+        {
+            Access = AccessState.Granted,
+            DisabledByPlugin = false,
+            Username = identity.Username ?? link.Username,
+        };
+        if (updated != link)
+        {
+            store.Update(s => s.WithLink(updated));
+        }
+
+        return link.UserId;
+    });
+
+    /// <summary>Starts a session for someone whose account is ready, after making Jellyfin's own checks.</summary>
+    /// <param name="identity">The person.</param>
+    /// <param name="userId">The Jellyfin user that <see cref="PrepareSignInAsync"/> returned.</param>
+    /// <param name="device">The browser.</param>
+    /// <returns>The session.</returns>
+    /// <exception cref="AccountProblemException">The link or access has changed.</exception>
+    /// <exception cref="SignInRefusedException">Jellyfin does not let the user in.</exception>
+    public Task<NewSession> StartSessionAsync(PocketIdIdentity identity, Guid userId, ClientDevice device) => LockedAsync(async () =>
+    {
+        if (store.Current.LinkOf(identity.Person) is not { Access: AccessState.Granted } link || link.UserId != userId)
+        {
+            throw new AccountProblemException(AccountProblem.AccessChanged);
+        }
+
+        if (server.CheckSignIn(userId, device.Address) is { } refusal)
+        {
+            throw new SignInRefusedException(refusal);
+        }
+
+        var session = await server.StartSessionAsync(userId, device).ConfigureAwait(false);
+        var hash = Secrets.Hash(session.AccessToken);
+        try
+        {
+            store.Update(s => s with
+            {
+                Sessions = RemoveDead(s).Add(new LinkedSession
+                {
+                    Person = identity.Person,
+                    PocketIdSessionId = identity.SessionId,
+                    UserId = userId,
+                    DeviceId = device.DeviceId,
+                    TokenHash = hash,
+                    StartedAt = time.GetUtcNow(),
+                }),
+            });
+        }
+        catch
+        {
+            // A session that is not recorded could not be ended from Pocket ID.
+            await server.EndSessionAsync(userId, hash).ConfigureAwait(false);
+            throw;
+        }
+
+        return session;
+    });
+
+    /// <summary>Checks that a Jellyfin user may link their own account.</summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <returns>The user.</returns>
+    /// <exception cref="AccountProblemException">The user may not be linked.</exception>
+    public JellyfinUser RequireLinkable(Guid userId)
+    {
+        var state = store.Current;
+        var user = server.Find(userId) ?? throw new AccountProblemException(AccountProblem.UserNotFound);
+        if (state.Settings?.RecoveryAdminId == userId)
+        {
+            throw new AccountProblemException(AccountProblem.RecoveryAdmin);
+        }
+
+        // An unfinished account belongs to someone already.
+        return state.LinkOf(userId) is not null || state.Setups.Any(s => s.UserId == userId || s.SetupName == user.Name)
+            ? throw new AccountProblemException(AccountProblem.UserAlreadyLinked)
+            : user;
+    }
+
+    /// <summary>Links an existing Jellyfin account. Nothing about the account itself changes.</summary>
+    /// <param name="person">The person.</param>
+    /// <param name="username">Their Pocket ID username, if known.</param>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <param name="proof">For self-linking, the session that must still exist; null when an administrator links.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AccountProblemException">The two cannot be linked.</exception>
+    public Task LinkAsync(PersonKey person, string? username, Guid userId, string? proof) => LockedAsync(() =>
+    {
+        var user = RequireLinkable(userId);
+        if (proof is not null && (user.IsDisabled || !server.SessionExists(userId, proof)))
+        {
+            throw new AccountProblemException(AccountProblem.AccessChanged);
+        }
+
+        var state = store.Current;
+        var setup = state.Setups.FirstOrDefault(s => s.Person == person);
+        if (state.LinkOf(person) is not null)
+        {
+            throw new AccountProblemException(AccountProblem.PersonAlreadyLinked);
+        }
+
+        store.Update(s => s.WithoutWaiting(person).WithoutSetup(person).WithLink(new AccountLink
+        {
+            Person = person,
+            UserId = userId,
+            Username = username ?? s.Waiting.FirstOrDefault(w => w.Person == person)?.Username,
+            LinkedAt = time.GetUtcNow(),
+            Access = proof is null ? AccessState.Unknown : AccessState.Granted,
+            PreviousPasswordProviderId = user.PasswordProviderId,
+        }));
+        Log.Linked(logger, userId);
+        if (setup?.UserId is { } abandoned)
+        {
+            Log.SetupAbandoned(logger, abandoned);
+        }
+
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Removes a link and ends the sessions that were started through it. The account stays as it is.</summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AccountProblemException">The user is not linked.</exception>
+    public Task UnlinkAsync(Guid userId) => LockedAsync(async () =>
+    {
+        var link = store.Current.LinkOf(userId) ?? throw new AccountProblemException(AccountProblem.NotFound);
+        foreach (var session in store.Current.Sessions.Where(s => s.Person == link.Person))
+        {
+            await server.EndSessionAsync(session.UserId, session.TokenHash).ConfigureAwait(false);
+        }
+
+        store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person));
+        Log.Unlinked(logger, userId);
+    });
+
+    /// <summary>Creates the account of a waiting person under a name an administrator chose.</summary>
+    /// <param name="person">The person.</param>
+    /// <param name="username">The Jellyfin username.</param>
+    /// <returns>The Jellyfin user ID.</returns>
+    /// <exception cref="AccountProblemException">The person is not waiting, or the name cannot be used.</exception>
+    public Task<Guid> CreateForWaitingAsync(PersonKey person, string username) => LockedAsync(async () =>
+    {
+        var waiting = store.Current.Waiting.FirstOrDefault(w => w.Person == person)
+            ?? throw new AccountProblemException(AccountProblem.NotFound);
+        try
+        {
+            return await CreateAsync(person, username).ConfigureAwait(false);
+        }
+        catch (AccountProblemException exception) when (exception.Problem == AccountProblem.Waiting)
+        {
+            store.Update(s => s.WithWaiting(waiting));
+            throw new AccountProblemException(AccountProblem.UsernameNotUsable);
+        }
+    });
+
+    /// <summary>Forgets a waiting person. They wait again if they sign in again.</summary>
+    /// <param name="person">The person.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AccountProblemException">The person is not waiting.</exception>
+    public Task DismissWaitingAsync(PersonKey person) => LockedAsync(() =>
+    {
+        if (store.Current.Waiting.All(w => w.Person != person))
+        {
+            throw new AccountProblemException(AccountProblem.NotFound);
+        }
+
+        store.Update(s => s.WithoutWaiting(person));
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Saves settings, if the recovery administrator is suitable.</summary>
+    /// <param name="create">Makes the settings from the stored ones.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AccountProblemException">The user cannot be the recovery administrator.</exception>
+    public Task SaveSettingsAsync(Func<PocketIdSettings?, PocketIdSettings> create) => LockedAsync(() =>
+    {
+        var settings = create(store.Current.Settings);
+        if (settings.RecoveryAdminId is { } id)
+        {
+            var user = server.Find(id);
+            if (user is not { IsAdministrator: true, IsDisabled: false, HasPassword: true } || store.Current.LinkOf(id) is not null)
+            {
+                throw new AccountProblemException(AccountProblem.NotSuitableForRecovery);
+            }
+        }
+
+        store.Update(s => s with { Settings = settings });
+        return Task.CompletedTask;
+    });
+
+    /// <summary>After a restart, closes accounts whose creation was cut off and forgets sessions that ended.</summary>
+    /// <returns>A task.</returns>
+    public Task RecoverAsync() => LockedAsync(async () =>
+    {
+        foreach (var setup in store.Current.Setups)
+        {
+            var user = FindUnfinished(setup);
+            if (user is null)
+            {
+                store.Update(s => s.WithoutSetup(setup.Person));
+            }
+            else if (store.Current.LinkOf(setup.Person) is null)
+            {
+                await server.SecureNewAccountAsync(user.Id).ConfigureAwait(false);
+                store.Update(s => s.WithSetup(setup with { UserId = user.Id }));
+            }
+            else if (!user.IsDisabled && user.Name != setup.SetupName)
+            {
+                // Only the last write was missing.
+                store.Update(s => s.WithoutSetup(setup.Person));
+            }
+        }
+
+        // An account that is enabled is not disabled by the plugin, whoever enabled it.
+        foreach (var link in store.Current.Links.Where(l => l.DisabledByPlugin && server.Find(l.UserId) is { IsDisabled: false }))
+        {
+            store.Update(s => s.WithLink(link with { DisabledByPlugin = false }));
+        }
+
+        if (RemoveDead(store.Current).Length != store.Current.Sessions.Length)
+        {
+            store.Update(s => s with { Sessions = RemoveDead(s) });
+        }
+    });
+
+    /// <inheritdoc />
+    public void Dispose() => _gate.Dispose();
+
+    private ImmutableArray<LinkedSession> RemoveDead(PocketIdState state) =>
+        state.Sessions.RemoveAll(s => !server.SessionExists(s.UserId, s.TokenHash));
+
+    private JellyfinUser? FindUnfinished(AccountSetup setup) =>
+        setup.UserId is { } id ? server.Find(id) : server.FindByName(setup.SetupName);
+
+    /// <summary>
+    /// Creates an account, or finishes one that was cut off. Jellyfin makes a new account enabled and
+    /// without a password, so it first gets a random name that nobody can guess. It gets its real name
+    /// and is enabled only after the password and the link are saved.
+    /// </summary>
+    private async Task<Guid> CreateAsync(PersonKey person, string? username)
+    {
+        var setup = store.Current.Setups.FirstOrDefault(s => s.Person == person);
+        var user = setup is null ? null : FindUnfinished(setup);
+        var needsName = user is null || user.Name == setup!.SetupName;
+        if (needsName && !IsAllowedUsername(username))
+        {
+            throw Wait(person, username, WaitingReason.UsernameNotAllowed);
+        }
+
+        if (needsName && server.FindByName(username!) is not null)
+        {
+            throw Wait(person, username, WaitingReason.UsernameTaken);
+        }
+
+        if (user is null)
+        {
+            setup = new AccountSetup { Person = person, SetupName = "pocketid-setup-" + Secrets.New() };
+            store.Update(s => s.WithSetup(setup));
+            user = server.Find(await server.CreateAsync(setup.SetupName).ConfigureAwait(false))!;
+        }
+
+        if (store.Current.LinkOf(person) is null)
+        {
+            await server.SecureNewAccountAsync(user.Id).ConfigureAwait(false);
+            store.Update(s => s.WithSetup(setup! with { UserId = user.Id }).WithLink(new AccountLink
+            {
+                Person = person,
+                UserId = user.Id,
+                Username = username,
+                LinkedAt = time.GetUtcNow(),
+                CreatedByPlugin = true,
+                Access = AccessState.Granted,
+                PreviousPasswordProviderId = user.PasswordProviderId,
+            }));
+        }
+
+        if (needsName)
+        {
+            try
+            {
+                await server.RenameAsync(user, username!).ConfigureAwait(false);
+            }
+            catch (Exception) when (server.FindByName(username!) is { } other && other.Id != user.Id)
+            {
+                // Someone else took the name a moment ago. The account stays disabled under its setup name.
+                store.Update(s => s.WithoutLink(person));
+                throw Wait(person, username, WaitingReason.UsernameTaken);
+            }
+        }
+
+        await server.SetDisabledAsync(user.Id, false).ConfigureAwait(false);
+        try
+        {
+            store.Update(s => s.WithoutSetup(person).WithoutWaiting(person));
+        }
+        catch
+        {
+            await server.SetDisabledAsync(user.Id, true).ConfigureAwait(false);
+            throw;
+        }
+
+        Log.Created(logger, user.Id);
+        return user.Id;
+    }
+
+    private AccountProblemException Wait(PersonKey person, string? username, WaitingReason reason)
+    {
+        var since = store.Current.Waiting.FirstOrDefault(w => w.Person == person)?.Since ?? time.GetUtcNow();
+        // A name that is not allowed may be anything at all, so only its beginning is kept.
+        var shown = username is { Length: > 255 } ? username[..255] : username;
+        store.Update(s => s.WithWaiting(new WaitingAccount { Person = person, Username = shown, Reason = reason, Since = since }));
+        Log.Waiting(logger, reason);
+        return new AccountProblemException(AccountProblem.Waiting);
+    }
+
+    /// <summary>
+    /// Jellyfin's rule from UserManager.ThrowIfInvalidUsername, with a length limit. A name that breaks it
+    /// is not changed into an allowed one, because the result could be another person's name.
+    /// </summary>
+    private static bool IsAllowedUsername(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && name.Length <= 255 && name is not ("." or "..")
+        && !char.IsWhiteSpace(name[0]) && !char.IsWhiteSpace(name[^1])
+        && UsernamePattern().IsMatch(name);
+
+    [GeneratedRegex(@"\A[\w \-'._@+]+\z")]
+    private static partial Regex UsernamePattern();
+
+    private Task<bool> LockedAsync(Func<Task> action) => LockedAsync(async () =>
+    {
+        await action().ConfigureAwait(false);
+        return true;
+    });
+
+    private async Task<T> LockedAsync<T>(Func<Task<T>> action)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+}

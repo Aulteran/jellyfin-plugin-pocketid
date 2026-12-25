@@ -1,0 +1,125 @@
+using System.Net;
+using Jellyfin.Data;
+using Jellyfin.Data.Queries;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Entities.Security;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Common.Net;
+using MediaBrowser.Controller;
+using MediaBrowser.Controller.Devices;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Net;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Cryptography;
+
+namespace Jellyfin.Plugin.PocketId.Accounts;
+
+/// <summary>The real Jellyfin.</summary>
+/// <param name="users">Jellyfin's users.</param>
+/// <param name="sessions">Jellyfin's sessions.</param>
+/// <param name="devices">Jellyfin's access tokens; it calls them devices.</param>
+/// <param name="network">Jellyfin's network rules.</param>
+/// <param name="crypto">Jellyfin's password hashing.</param>
+/// <param name="host">The server.</param>
+public sealed class JellyfinServer(
+    IUserManager users,
+    ISessionManager sessions,
+    IDeviceManager devices,
+    INetworkManager network,
+    ICryptoProvider crypto,
+    IServerApplicationHost host) : IJellyfinServer
+{
+    /// <inheritdoc />
+    public JellyfinUser? Find(Guid id) => id == Guid.Empty ? null : Describe(users.GetUserById(id));
+
+    /// <inheritdoc />
+    public JellyfinUser? FindByName(string name) => Describe(users.GetUserByName(name));
+
+    /// <inheritdoc />
+    public async Task<Guid> CreateAsync(string name) => (await users.CreateUserAsync(name).ConfigureAwait(false)).Id;
+
+    /// <inheritdoc />
+    public Task SecureNewAccountAsync(Guid id)
+    {
+        var user = Require(id);
+        user.SetPermission(PermissionKind.IsDisabled, true);
+        user.SetPermission(PermissionKind.IsAdministrator, false);
+        user.SetPermission(PermissionKind.EnableAllFolders, true);
+        user.Password = crypto.CreatePasswordHash(Secrets.New()).ToString();
+        return users.UpdateUserAsync(user);
+    }
+
+    /// <inheritdoc />
+    public Task RenameAsync(JellyfinUser user, string name) => users.RenameUser(user.Id, user.Name, name);
+
+    /// <inheritdoc />
+    public Task SetDisabledAsync(Guid id, bool disabled)
+    {
+        // Not UpdatePolicyAsync, which would write every other setting of the user too.
+        var user = Require(id);
+        user.SetPermission(PermissionKind.IsDisabled, disabled);
+        return users.UpdateUserAsync(user);
+    }
+
+    /// <inheritdoc />
+    public SignInRefusal? CheckSignIn(Guid id, IPAddress address)
+    {
+        // The same checks, in the same order, as UserManager.AuthenticateUser in Jellyfin 12.0.
+        if (users.GetUserById(id) is not { } user || user.HasPermission(PermissionKind.IsDisabled))
+        {
+            return SignInRefusal.AccountDisabled;
+        }
+
+        if (!user.HasPermission(PermissionKind.EnableRemoteAccess) && !network.IsInLocalNetwork(address))
+        {
+            return SignInRefusal.RemoteAccess;
+        }
+
+        return user.IsParentalScheduleAllowed() ? null : SignInRefusal.Schedule;
+    }
+
+    /// <inheritdoc />
+    public async Task<NewSession> StartSessionAsync(Guid id, ClientDevice device)
+    {
+        try
+        {
+            // Only the ID: with a name, Jellyfin would fall back to it if the ID were gone.
+            var result = await sessions.AuthenticateDirect(new AuthenticationRequest
+            {
+                UserId = Require(id).Id,
+                App = "Jellyfin Web",
+                AppVersion = host.ApplicationVersionString,
+                DeviceId = device.DeviceId,
+                DeviceName = device.DeviceName,
+                RemoteEndPoint = device.Address.ToString(),
+            }).ConfigureAwait(false);
+            return new NewSession(result.ServerId, result.AccessToken);
+        }
+        catch (SecurityException)
+        {
+            throw new SignInRefusedException(SignInRefusal.SessionNotAllowed);
+        }
+    }
+
+    /// <inheritdoc />
+    public bool SessionExists(Guid userId, string tokenHash) => FindSession(userId, tokenHash) is not null;
+
+    /// <inheritdoc />
+    public Task EndSessionAsync(Guid userId, string tokenHash) =>
+        FindSession(userId, tokenHash) is { } device ? sessions.Logout(device) : Task.CompletedTask;
+
+    private static JellyfinUser? Describe(User? user) => user is null ? null : new JellyfinUser(
+        user.Id,
+        user.Username,
+        user.HasPermission(PermissionKind.IsAdministrator),
+        user.HasPermission(PermissionKind.IsDisabled),
+        !string.IsNullOrEmpty(user.Password),
+        user.AuthenticationProviderId);
+
+    private User Require(Guid id) =>
+        users.GetUserById(id) ?? throw new InvalidOperationException("The Jellyfin user no longer exists.");
+
+    private Device? FindSession(Guid userId, string tokenHash) =>
+        devices.GetDevices(new DeviceQuery { UserId = userId }).Items
+            .FirstOrDefault(d => Secrets.Hash(d.AccessToken) == tokenHash);
+}
