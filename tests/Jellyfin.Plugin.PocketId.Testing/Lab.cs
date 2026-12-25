@@ -1,0 +1,143 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Jellyfin.Plugin.PocketId.Testing;
+
+/// <summary>The running localhost lab made by <c>scripts/lab.py</c>.</summary>
+public sealed class Lab : IDisposable
+{
+    private readonly JsonNode _credentials;
+    private readonly JsonNode _jellyfinUsers;
+
+    private Lab(string root, JsonNode credentials)
+    {
+        Root = root;
+        _credentials = credentials;
+        var jellyfin = credentials["jellyfin"]![credentials["activeJellyfin"]!.GetValue<string>()]!;
+        _jellyfinUsers = jellyfin["users"]!;
+        JellyfinUrl = Localhost(jellyfin["url"]!.GetValue<string>());
+        PocketIdUrl = Localhost(credentials["pocketId"]!["url"]!.GetValue<string>());
+        Http = new HttpClient(CreateHandler());
+    }
+
+    /// <summary>Gets the lab folder.</summary>
+    public string Root { get; }
+
+    /// <summary>Gets Jellyfin's address, without a trailing slash.</summary>
+    public string JellyfinUrl { get; }
+
+    /// <summary>Gets Pocket ID's address, which is also its issuer.</summary>
+    public string PocketIdUrl { get; }
+
+    /// <summary>Gets a client that ignores proxies, keeps no cookies and does not follow redirects.</summary>
+    public HttpClient Http { get; }
+
+    /// <summary>Gets the seeded OIDC client's ID.</summary>
+    public string ClientId => _credentials["pocketId"]!["client"]!["id"]!.GetValue<string>();
+
+    /// <summary>Gets the seeded OIDC client's secret.</summary>
+    public string ClientSecret => _credentials["pocketId"]!["client"]!["secret"]!.GetValue<string>();
+
+    /// <summary>Opens the lab named by the POCKETID_LAB environment variable.</summary>
+    /// <returns>The lab.</returns>
+    /// <exception cref="InvalidOperationException">The lab is not set up. Lab tests fail instead of being skipped.</exception>
+    public static Lab Open()
+    {
+        var root = Environment.GetEnvironmentVariable("POCKETID_LAB");
+        var file = string.IsNullOrEmpty(root) ? null : Path.Combine(root, "data", "credentials.json");
+        if (!File.Exists(file))
+        {
+            throw new InvalidOperationException(
+                "These tests need the running lab. Use `python3 scripts/lab.py verify`; see docs/TESTING.md.");
+        }
+
+        return new Lab(root!, JsonNode.Parse(File.ReadAllText(file))!);
+    }
+
+    /// <summary>Gets a seeded Pocket ID user's ID.</summary>
+    /// <param name="key">admin, alice, bob or outsider.</param>
+    /// <returns>The user ID.</returns>
+    public string PocketIdUser(string key) => _credentials["pocketId"]!["users"]![key]!.GetValue<string>();
+
+    /// <summary>Calls Pocket ID's admin API and requires success.</summary>
+    /// <param name="method">The HTTP method.</param>
+    /// <param name="path">The path below <c>/api</c>.</param>
+    /// <param name="body">The JSON body, if any.</param>
+    /// <returns>The JSON answer, or null when it is empty.</returns>
+    public Task<JsonNode?> PocketIdAsync(HttpMethod method, string path, object? body = null) =>
+        SendAsync(method, $"{PocketIdUrl}/api{path}", body, "X-API-Key", _credentials["pocketId"]!["apiKey"]!.GetValue<string>());
+
+    /// <summary>Signs in to Jellyfin with a password.</summary>
+    /// <param name="name">The username.</param>
+    /// <param name="password">The password.</param>
+    /// <returns>The raw response.</returns>
+    public async Task<HttpResponseMessage> JellyfinLoginAsync(string name, string password)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{JellyfinUrl}/Users/AuthenticateByName")
+        {
+            Content = JsonContent.Create(new Dictionary<string, string> { ["Username"] = name, ["Pw"] = password }),
+        };
+        request.Headers.TryAddWithoutValidation("Authorization", JellyfinHeader(null));
+        return await Http.SendAsync(request);
+    }
+
+    /// <summary>Signs in as the seeded Jellyfin administrator.</summary>
+    /// <returns>An access token.</returns>
+    public async Task<string> JellyfinAdminTokenAsync()
+    {
+        var admin = _jellyfinUsers["admin"]!;
+        using var response = await JellyfinLoginAsync(
+            admin["name"]!.GetValue<string>(), admin["password"]!.GetValue<string>());
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<JsonNode>())!["AccessToken"]!.GetValue<string>();
+    }
+
+    /// <summary>Calls Jellyfin's API and requires success.</summary>
+    /// <param name="method">The HTTP method.</param>
+    /// <param name="path">The path.</param>
+    /// <param name="body">The JSON body, if any.</param>
+    /// <param name="token">The access token, if any.</param>
+    /// <returns>The JSON answer, or null when it is empty.</returns>
+    public Task<JsonNode?> JellyfinAsync(HttpMethod method, string path, object? body = null, string? token = null) =>
+        SendAsync(method, JellyfinUrl + path, body, "Authorization", JellyfinHeader(token));
+
+    /// <inheritdoc />
+    public void Dispose() => Http.Dispose();
+
+    internal static SocketsHttpHandler CreateHandler() =>
+        new() { UseProxy = false, AllowAutoRedirect = false, UseCookies = false };
+
+    private static string JellyfinHeader(string? token) =>
+        "MediaBrowser Client=\"PocketIdLabTests\", Device=\"Tests\", DeviceId=\"pocketid-lab-tests\", Version=\"1\""
+        + (token is null ? string.Empty : $", Token=\"{token}\"");
+
+    private static string Localhost(string url) =>
+        new Uri(url).Host == "localhost" ? url : throw new InvalidOperationException("Lab tests only talk to localhost.");
+
+    private async Task<JsonNode?> SendAsync(HttpMethod method, string url, object? body, string header, string value)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.TryAddWithoutValidation(header, value);
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        using var response = await Http.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"{method} {url} returned {(int)response.StatusCode}: {content}", null, response.StatusCode);
+        }
+
+        try
+        {
+            return content.Length == 0 ? null : JsonNode.Parse(content);
+        }
+        catch (JsonException)
+        {
+            return JsonValue.Create(content);
+        }
+    }
+}

@@ -1,0 +1,7 @@
+[*.cs]
+# Test names read better with underscores.
+dotnet_diagnostic.CA1707.severity = none
+# Small arrays in test data are clearer in place.
+dotnet_diagnostic.CA1861.severity = none
+# MVC actions must be instance methods.
+dotnet_diagnostic.CA1822.severity = none

@@ -1,0 +1,220 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Jellyfin.Plugin.PocketId.Testing;
+
+/// <summary>
+/// A small OpenID Connect issuer on a random localhost port that can produce bad tokens on request,
+/// which a real Pocket ID never does. It signs in <see cref="Subject"/> without asking anyone.
+/// </summary>
+public sealed class FakeOidcIssuer : IAsyncDisposable
+{
+    /// <summary>The event that marks a back-channel logout token.</summary>
+    public const string LogoutEvent = "http://schemas.openid.net/event/backchannel-logout";
+
+    private readonly WebApplication _app;
+    private readonly ConcurrentDictionary<string, PendingCode> _codes = new();
+    private RSA _key = RSA.Create(2048);
+    private string _keyId = NewId();
+
+    private FakeOidcIssuer(WebApplication app) => _app = app;
+
+    /// <summary>Gets the issuer address.</summary>
+    public string Issuer { get; private set; } = string.Empty;
+
+    /// <summary>Gets the only client the issuer knows.</summary>
+    public string ClientId { get; } = "fake-client";
+
+    /// <summary>Gets the client's secret, new for every instance.</summary>
+    public string ClientSecret { get; } = NewId();
+
+    /// <summary>Gets or sets the user that the next sign-in returns.</summary>
+    public string Subject { get; set; } = Guid.NewGuid().ToString();
+
+    /// <summary>Gets or sets what is wrong with the ID tokens returned by the token endpoint.</summary>
+    public TokenFlaw IdTokenFlaw { get; set; }
+
+    /// <summary>Gets the published keys as JSON.</summary>
+    public string Jwks
+    {
+        get
+        {
+            var key = _key.ExportParameters(false);
+            return $$"""
+                {"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"{{_keyId}}","n":"{{Base64UrlEncoder.Encode(key.Modulus)}}","e":"{{Base64UrlEncoder.Encode(key.Exponent)}}"}]}
+                """;
+        }
+    }
+
+    /// <summary>Starts an issuer.</summary>
+    /// <returns>The running issuer.</returns>
+    public static async Task<FakeOidcIssuer> StartAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        var issuer = new FakeOidcIssuer(builder.Build());
+        issuer.MapEndpoints();
+        await issuer._app.StartAsync();
+        issuer.Issuer = $"http://localhost:{new Uri(issuer._app.Urls.Single()).Port}";
+        return issuer;
+    }
+
+    /// <summary>Replaces the signing key, as a real issuer does now and then.</summary>
+    public void RotateKey()
+    {
+        _key.Dispose();
+        _key = RSA.Create(2048);
+        _keyId = NewId();
+    }
+
+    /// <summary>Creates an ID token.</summary>
+    /// <param name="nonce">The nonce of the sign-in request.</param>
+    /// <param name="flaw">What should be wrong with it.</param>
+    /// <returns>The compact token.</returns>
+    public string CreateIdToken(string? nonce = null, TokenFlaw flaw = TokenFlaw.None)
+    {
+        var claims = new Dictionary<string, object> { ["preferred_username"] = "example-user" };
+        if (nonce is not null)
+        {
+            claims["nonce"] = flaw == TokenFlaw.WrongNonce ? NewId() : nonce;
+        }
+
+        return CreateToken("JWT", claims, TimeSpan.FromHours(1), flaw);
+    }
+
+    /// <summary>Creates a back-channel logout token like Pocket ID's.</summary>
+    /// <param name="sessionId">The Pocket ID session that ended, or null when all access was removed.</param>
+    /// <param name="flaw">What should be wrong with it.</param>
+    /// <param name="withEvent">Whether to include the claim that marks it as a logout token.</param>
+    /// <returns>The compact token.</returns>
+    public string CreateLogoutToken(string? sessionId = null, TokenFlaw flaw = TokenFlaw.None, bool withEvent = true)
+    {
+        var claims = new Dictionary<string, object> { ["jti"] = NewId() };
+        if (withEvent)
+        {
+            claims["events"] = new Dictionary<string, object> { [LogoutEvent] = new Dictionary<string, object>() };
+        }
+
+        if (sessionId is not null)
+        {
+            claims["sid"] = sessionId;
+        }
+
+        return CreateToken("logout+jwt", claims, TimeSpan.FromMinutes(2), flaw);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        _key.Dispose();
+    }
+
+    private static string NewId() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+
+    private string CreateToken(string type, Dictionary<string, object> claims, TimeSpan lifetime, TokenFlaw flaw)
+    {
+        if (flaw != TokenFlaw.MissingSubject)
+        {
+            claims["sub"] = Subject;
+        }
+
+        var issued = flaw == TokenFlaw.Expired ? DateTime.UtcNow.AddHours(-1) - lifetime : DateTime.UtcNow;
+        using var strangerKey = RSA.Create(2048);
+        var key = new RsaSecurityKey(flaw == TokenFlaw.WrongSignature ? strangerKey : _key)
+        {
+            KeyId = _keyId,
+            // The default factory would cache the key after it has been disposed.
+            CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false },
+        };
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
+        {
+            TokenType = flaw == TokenFlaw.WrongType ? "other+jwt" : type,
+            Issuer = flaw == TokenFlaw.WrongIssuer ? "http://localhost:1/other-issuer" : Issuer,
+            Audience = flaw == TokenFlaw.WrongAudience ? "other-client" : ClientId,
+            IssuedAt = issued,
+            NotBefore = issued,
+            Expires = issued + lifetime,
+            Claims = claims,
+            SigningCredentials = flaw == TokenFlaw.NoSignature
+                ? null
+                : new SigningCredentials(key, SecurityAlgorithms.RsaSha256),
+        });
+    }
+
+    private void MapEndpoints()
+    {
+        _app.MapGet("/.well-known/openid-configuration", () => Results.Json(new Dictionary<string, object>
+        {
+            ["issuer"] = Issuer,
+            ["authorization_endpoint"] = $"{Issuer}/authorize",
+            ["token_endpoint"] = $"{Issuer}/token",
+            ["jwks_uri"] = $"{Issuer}/jwks",
+            ["response_types_supported"] = new[] { "code" },
+            ["subject_types_supported"] = new[] { "public" },
+            ["id_token_signing_alg_values_supported"] = new[] { "RS256" },
+            ["code_challenge_methods_supported"] = new[] { "S256" },
+        }));
+        _app.MapGet("/jwks", () => Results.Text(Jwks, "application/json"));
+        _app.MapGet("/authorize", Authorize);
+        _app.MapPost("/token", ExchangeCodeAsync);
+    }
+
+    private IResult Authorize(HttpRequest request)
+    {
+        var query = request.Query;
+        if (query["client_id"] != ClientId || query["response_type"] != "code"
+            || query["code_challenge_method"] != "S256"
+            || !Uri.TryCreate(query["redirect_uri"], UriKind.Absolute, out var redirect) || !redirect.IsLoopback)
+        {
+            return Results.BadRequest("invalid_request");
+        }
+
+        var code = NewId();
+        _codes[code] = new PendingCode(query["redirect_uri"]!, query["code_challenge"]!, query["nonce"]);
+        return Results.Redirect(QueryHelpers.AddQueryString(query["redirect_uri"]!, new Dictionary<string, string?>
+        {
+            ["code"] = code,
+            ["state"] = query["state"],
+        }));
+    }
+
+    private async Task<IResult> ExchangeCodeAsync(HttpRequest request)
+    {
+        var form = await request.ReadFormAsync();
+        if (form["client_id"] != ClientId || form["client_secret"] != ClientSecret)
+        {
+            return Error("invalid_client");
+        }
+
+        // A code works once, for the same address, and only with the PKCE verifier.
+        var challenge = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"].ToString())));
+        if (!_codes.TryRemove(form["code"].ToString(), out var pending)
+            || pending.RedirectUri != form["redirect_uri"] || pending.Challenge != challenge)
+        {
+            return Error("invalid_grant");
+        }
+
+        return Results.Json(new Dictionary<string, object>
+        {
+            ["access_token"] = NewId(),
+            ["token_type"] = "Bearer",
+            ["expires_in"] = 3600,
+            ["id_token"] = CreateIdToken(pending.Nonce, IdTokenFlaw),
+        });
+
+        static IResult Error(string error) =>
+            Results.Json(new Dictionary<string, string> { ["error"] = error }, statusCode: 400);
+    }
+
+    private sealed record PendingCode(string RedirectUri, string Challenge, string? Nonce);
+}
