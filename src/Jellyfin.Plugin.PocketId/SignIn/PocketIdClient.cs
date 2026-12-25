@@ -85,6 +85,8 @@ public sealed class PocketIdClient : IDisposable
     public async Task<PocketIdIdentity> FinishAsync(
         AuthorizationAttempt attempt, string query, CancellationToken cancellationToken)
     {
+        // Pocket ID looks up the groups while it answers the request that follows.
+        var askedAt = _time.GetUtcNow();
         LoginResult result;
         try
         {
@@ -134,7 +136,10 @@ public sealed class PocketIdClient : IDisposable
         return new PocketIdIdentity(
             new PersonKey(attempt.Settings.IssuerUrl, subject!),
             Text(token, "preferred_username"),
-            session is { Length: > 0 and <= 255 } ? session : null);
+            session is { Length: > 0 and <= 255 } ? session : null)
+        {
+            AskedAt = askedAt,
+        };
     }
 
     /// <inheritdoc />

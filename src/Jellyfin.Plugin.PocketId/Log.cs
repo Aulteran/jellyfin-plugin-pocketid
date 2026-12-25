@@ -47,4 +47,34 @@ internal static partial class Log
 
     [LoggerMessage(26, LogLevel.Warning, "The unfinished Jellyfin user {UserId} is not needed any more. It is disabled and can be deleted by hand")]
     public static partial void SetupAbandoned(ILogger logger, Guid userId);
+
+    [LoggerMessage(30, LogLevel.Information, "Jellyfin user {UserId} was signed out everywhere and is disabled: access in Pocket ID is {Access}")]
+    public static partial void Closed(ILogger logger, Guid userId, AccessState access);
+
+    [LoggerMessage(31, LogLevel.Warning, "Jellyfin administrator {UserId} lost access in Pocket ID. They were signed out everywhere, but the account is still enabled")]
+    public static partial void AdminKept(ILogger logger, Guid userId);
+
+    [LoggerMessage(32, LogLevel.Warning, "Jellyfin user {UserId} may have been disabled by hand while the plugin was not running, so the plugin will not enable it")]
+    public static partial void MaybeDisabledByHand(ILogger logger, Guid userId);
+
+    [LoggerMessage(33, LogLevel.Error, "Could not finish taking access away from an account. It is tried again at the next sync")]
+    public static partial void EnforceFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(34, LogLevel.Error, "Could not look at accounts after a change in Jellyfin")]
+    public static partial void ObserveFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(40, LogLevel.Information, "A new SCIM token was made. An older one no longer works")]
+    public static partial void ScimTokenCreated(ILogger logger);
+
+    [LoggerMessage(41, LogLevel.Information, "The SCIM token was revoked. SCIM is off")]
+    public static partial void ScimTokenRevoked(ILogger logger);
+
+    [LoggerMessage(42, LogLevel.Warning, "A SCIM request without the right token was refused")]
+    public static partial void ScimUnauthorized(ILogger logger);
+
+    [LoggerMessage(43, LogLevel.Warning, "SCIM problem: {Problem}, status {Status}")]
+    public static partial void ScimRefused(ILogger logger, ScimProblem problem, int status);
+
+    [LoggerMessage(44, LogLevel.Error, "A SCIM request failed")]
+    public static partial void ScimFailed(ILogger logger, Exception exception);
 }

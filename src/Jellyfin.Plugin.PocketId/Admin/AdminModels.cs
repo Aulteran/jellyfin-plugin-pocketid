@@ -40,6 +40,10 @@ public sealed class SettingsRequest
     /// <summary>Gets the recovery administrator, or null to keep the stored one.</summary>
     [JsonPropertyName("recoveryAdminId")]
     public Guid? RecoveryAdminId { get; init; }
+
+    /// <summary>Gets the group's ID in Pocket ID, empty for none, or null to keep the stored one.</summary>
+    [JsonPropertyName("scimGroupId")]
+    public string? ScimGroupId { get; init; }
 }
 
 /// <summary>Settings as an administrator sees them.</summary>
@@ -68,6 +72,10 @@ public sealed class SettingsResponse
     /// <summary>Gets the recovery administrator.</summary>
     [JsonPropertyName("recoveryAdminId")]
     public required Guid? RecoveryAdminId { get; init; }
+
+    /// <summary>Gets the group's ID in Pocket ID. Without it, SCIM gives nobody access.</summary>
+    [JsonPropertyName("scimGroupId")]
+    public required string? ScimGroupId { get; init; }
 }
 
 /// <summary>Names a Pocket ID user.</summary>
@@ -140,4 +148,76 @@ public sealed class WaitingEntry
     /// <summary>Gets when the person first had to wait.</summary>
     [JsonPropertyName("since")]
     public required DateTimeOffset Since { get; init; }
+}
+
+/// <summary>Something an administrator should know about.</summary>
+public sealed class WarningEntry
+{
+    /// <summary>Gets a fixed word for the kind of warning.</summary>
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    /// <summary>Gets the Jellyfin user ID.</summary>
+    [JsonPropertyName("userId")]
+    public required Guid UserId { get; init; }
+
+    /// <summary>Gets the last known Pocket ID username.</summary>
+    [JsonPropertyName("username")]
+    public required string? Username { get; init; }
+
+    /// <summary>Gets since when.</summary>
+    [JsonPropertyName("since")]
+    public required DateTimeOffset Since { get; init; }
+}
+
+/// <summary>How SCIM is doing.</summary>
+public sealed class ScimResponse
+{
+    /// <summary>Gets a value indicating whether there is a token.</summary>
+    [JsonPropertyName("isOn")]
+    public required bool IsOn { get; init; }
+
+    /// <summary>Gets the address to enter in Pocket ID.</summary>
+    [JsonPropertyName("endpoint")]
+    public required string? Endpoint { get; init; }
+
+    /// <summary>Gets when the token was made.</summary>
+    [JsonPropertyName("tokenCreatedAt")]
+    public required DateTimeOffset? TokenCreatedAt { get; init; }
+
+    /// <summary>Gets when Pocket ID last made a request that succeeded.</summary>
+    [JsonPropertyName("lastContactAt")]
+    public required DateTimeOffset? LastContactAt { get; init; }
+
+    /// <summary>Gets a fixed word for what last went wrong.</summary>
+    [JsonPropertyName("lastFailure")]
+    public required string? LastFailure { get; init; }
+
+    /// <summary>Gets when that was.</summary>
+    [JsonPropertyName("lastFailureAt")]
+    public required DateTimeOffset? LastFailureAt { get; init; }
+
+    /// <summary>Gets when someone last came without the right token, since Jellyfin started.</summary>
+    [JsonPropertyName("lastRefusedAt")]
+    public required DateTimeOffset? LastRefusedAt { get; init; }
+
+    /// <summary>Gets the groups Pocket ID sent, to choose from.</summary>
+    [JsonPropertyName("groups")]
+    public required IReadOnlyList<ScimGroupEntry> Groups { get; init; }
+}
+
+/// <summary>A group that Pocket ID sent.</summary>
+public sealed class ScimGroupEntry
+{
+    /// <summary>Gets the ID.</summary>
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    /// <summary>Gets the friendly name.</summary>
+    [JsonPropertyName("displayName")]
+    public required string DisplayName { get; init; }
+
+    /// <summary>Gets a value indicating whether this is the group in the settings.</summary>
+    [JsonPropertyName("isConfigured")]
+    public required bool IsConfigured { get; init; }
 }

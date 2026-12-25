@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Scim;
 using Jellyfin.Plugin.PocketId.SignIn;
 using Jellyfin.Plugin.PocketId.State;
 using MediaBrowser.Common.Api;
@@ -13,10 +14,12 @@ namespace Jellyfin.Plugin.PocketId.Admin;
 /// <summary>What Jellyfin administrators can see and change. The client secret goes in and never comes out.</summary>
 /// <param name="store">The stored state.</param>
 /// <param name="accounts">The accounts.</param>
+/// <param name="scim">The SCIM token.</param>
 /// <param name="logger">The logger.</param>
 [Route("PocketId/admin")]
 [SecureResponse]
-public sealed class AdminController(StateStore store, AccountService accounts, ILogger<AdminController> logger) : ControllerBase
+public sealed class AdminController(
+    StateStore store, AccountService accounts, ScimAccess scim, ILogger<AdminController> logger) : ControllerBase
 {
     /// <summary>Says whether the plugin can work. Answers even when the stored data is damaged.</summary>
     /// <returns>The status.</returns>
@@ -43,6 +46,7 @@ public sealed class AdminController(StateStore store, AccountService accounts, I
             HasClientSecret = settings is not null,
             GroupName = settings?.GroupName,
             RecoveryAdminId = settings?.RecoveryAdminId,
+            ScimGroupId = settings?.ScimGroupId,
         }));
     });
 
@@ -60,7 +64,7 @@ public sealed class AdminController(StateStore store, AccountService accounts, I
         }
 
         var input = new SettingsInput(
-            body.PublicUrl, body.IssuerUrl, body.ClientId, body.ClientSecret, body.GroupName, body.RecoveryAdminId);
+            body.PublicUrl, body.IssuerUrl, body.ClientId, body.ClientSecret, body.GroupName, body.RecoveryAdminId, body.ScimGroupId);
         try
         {
             await accounts.SaveSettingsAsync(stored =>
@@ -170,6 +174,61 @@ public sealed class AdminController(StateStore store, AccountService accounts, I
 
         await accounts.DismissWaitingAsync(person).ConfigureAwait(false);
         return NoContent();
+    });
+
+    /// <summary>Lists what an administrator should know about: Jellyfin administrators without access in Pocket ID.</summary>
+    /// <returns>The warnings.</returns>
+    [HttpGet("warnings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetWarnings() => RunAsync(() => Task.FromResult<IActionResult>(Ok(
+        store.Current.Links.Where(l => l.AdminKeptSince is not null).Select(l => new WarningEntry
+        {
+            Kind = "administratorWithoutAccess",
+            UserId = l.UserId,
+            Username = l.Username,
+            Since = l.AdminKeptSince!.Value,
+        }))));
+
+    /// <summary>Says how SCIM is doing, and which groups Pocket ID has sent.</summary>
+    /// <returns>The state of SCIM.</returns>
+    [HttpGet("scim")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetScim() => RunAsync(() =>
+    {
+        var (state, settings) = (store.Current.Scim, store.Current.Settings);
+        return Task.FromResult<IActionResult>(Ok(new ScimResponse
+        {
+            IsOn = state.TokenHash is not null,
+            Endpoint = settings is null ? null : settings.PublicUrl + "/PocketId/scim/v2",
+            TokenCreatedAt = state.TokenCreatedAt,
+            LastContactAt = state.LastContactAt,
+            LastFailure = state.LastFailure?.Problem.ToString(),
+            LastFailureAt = state.LastFailure?.At,
+            LastRefusedAt = scim.LastRefusedAt,
+            Groups = [.. state.Groups.Select(g => new ScimGroupEntry
+            {
+                Id = g.Id,
+                DisplayName = g.DisplayName,
+                IsConfigured = g.Id == settings?.ScimGroupId,
+            })],
+        }));
+    });
+
+    /// <summary>Makes a SCIM token, which turns SCIM on. An older token stops working.</summary>
+    /// <returns>The token. It is shown only here.</returns>
+    [HttpPost("scim/token")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> CreateScimToken() => RunAsync(() => Task.FromResult<IActionResult>(
+        store.Current.Settings is null ? Refuse(Refusal.NotSetUp) : Ok(new { token = scim.CreateToken() })));
+
+    /// <summary>Revokes the SCIM token, which turns SCIM off.</summary>
+    /// <returns>Nothing.</returns>
+    [HttpDelete("scim/token")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> RevokeScimToken() => RunAsync(() =>
+    {
+        scim.RevokeToken();
+        return Task.FromResult<IActionResult>(NoContent());
     });
 
     private static ObjectResult Refuse(Refusal refusal) => new(new RefusalResponse

@@ -162,7 +162,7 @@ public sealed class SignInController(
 
     // The group is read from the settings the attempt began with, so a change of any of these ends it.
     private static bool IsSameClient(PocketIdSettings now, PocketIdSettings then) =>
-        now with { RecoveryAdminId = then.RecoveryAdminId } == then;
+        now with { RecoveryAdminId = then.RecoveryAdminId, ScimGroupId = then.ScimGroupId } == then;
 
     private static ObjectResult Refuse(Refusal refusal) => new(new RefusalResponse
     {

@@ -17,6 +17,10 @@ public sealed class AdminTests : HostTest
         { "GET", "waiting" },
         { "POST", "waiting/create" },
         { "POST", "waiting/dismiss" },
+        { "GET", "warnings" },
+        { "GET", "scim" },
+        { "POST", "scim/token" },
+        { "DELETE", "scim/token" },
     };
 
     [Theory]

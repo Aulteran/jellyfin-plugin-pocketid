@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 
@@ -118,6 +119,24 @@ public sealed class StateStore
         File.Move(temporary, target, overwrite: true);
     }
 
+    /// <summary>
+    /// Version 1 had no SCIM. The file itself stays as it is until the next change, which also makes it
+    /// the backup.
+    /// </summary>
+    private static byte[] UpgradeFrom1(byte[] content)
+    {
+        var root = JsonNode.Parse(content)!.AsObject();
+        root[nameof(PocketIdState.SchemaVersion)] = 2;
+        root.Add(nameof(PocketIdState.Scim), JsonSerializer.SerializeToNode(ScimState.Empty, Json));
+        foreach (var link in (root[nameof(PocketIdState.Links)] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            // It was always null: nothing wrote it.
+            link.Remove("ScimUser");
+        }
+
+        return JsonSerializer.SerializeToUtf8Bytes(root);
+    }
+
     private StoreCondition Load()
     {
         try
@@ -140,6 +159,11 @@ public sealed class StateStore
                 {
                     return StoreCondition.NewerVersion;
                 }
+
+                if (number == 1)
+                {
+                    content = UpgradeFrom1(content);
+                }
             }
 
             var state = JsonSerializer.Deserialize<PocketIdState>(content, Json);
@@ -155,7 +179,7 @@ public sealed class StateStore
         {
             return StoreCondition.Unreadable;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
             return StoreCondition.Damaged;
         }

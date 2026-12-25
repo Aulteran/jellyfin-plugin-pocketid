@@ -62,6 +62,10 @@ public sealed class JellyfinServer(
     }
 
     /// <inheritdoc />
+    public uint GetDisabledVersion(Guid id) =>
+        Require(id).Permissions.FirstOrDefault(p => p.Kind == PermissionKind.IsDisabled)?.RowVersion ?? 0;
+
+    /// <inheritdoc />
     public SignInRefusal? CheckSignIn(Guid id, IPAddress address)
     {
         // The same checks, in the same order, as UserManager.AuthenticateUser in Jellyfin 12.0.
@@ -107,6 +111,9 @@ public sealed class JellyfinServer(
     /// <inheritdoc />
     public Task EndSessionAsync(Guid userId, string tokenHash) =>
         FindSession(userId, tokenHash) is { } device ? sessions.Logout(device) : Task.CompletedTask;
+
+    /// <inheritdoc />
+    public Task EndAllSessionsAsync(Guid userId) => sessions.RevokeUserTokens(userId, string.Empty);
 
     private static JellyfinUser? Describe(User? user) => user is null ? null : new JellyfinUser(
         user.Id,

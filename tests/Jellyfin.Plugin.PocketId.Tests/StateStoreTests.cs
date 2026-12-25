@@ -6,6 +6,8 @@ namespace Jellyfin.Plugin.PocketId.Tests;
 
 public sealed class StateStoreTests : IDisposable
 {
+    private static readonly JsonSerializerOptions Relaxed = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     private readonly TestFolder _folder = new();
 
     public void Dispose() => _folder.Dispose();
@@ -26,6 +28,7 @@ public sealed class StateStoreTests : IDisposable
                 ClientSecret = "secret",
                 GroupName = "Größe & Co",
                 RecoveryAdminId = Guid.NewGuid(),
+                ScimGroupId = "group-1",
             },
             Links =
             [
@@ -39,7 +42,10 @@ public sealed class StateStoreTests : IDisposable
                     Access = AccessState.Disabled,
                     DisabledByPlugin = true,
                     PreviousPasswordProviderId = "provider",
-                    ScimUser = JsonDocument.Parse("""{"active":false}""").RootElement,
+                    AccessChangedAt = start,
+                    DisabledVersion = 7,
+                    Closing = true,
+                    AdminKeptSince = start,
                 },
             ],
             Setups = [new AccountSetup { Person = person, SetupName = "setup", UserId = user }],
@@ -51,6 +57,22 @@ public sealed class StateStoreTests : IDisposable
                     Person = person, PocketIdSessionId = "sid", UserId = user, DeviceId = "device", TokenHash = "hash", StartedAt = start,
                 },
             ],
+            Scim = new ScimState
+            {
+                TokenHash = "token-hash",
+                TokenCreatedAt = start,
+                Users =
+                [
+                    new ScimUser
+                    {
+                        Person = person, Active = false, InGroup = true, SeenAt = start,
+                        Data = JsonDocument.Parse("""{"userName":"Zoë","more":[1.50,null]}""").RootElement,
+                    },
+                ],
+                Groups = [new ScimGroup { Id = "group-1", DisplayName = "Family", Members = ["person-1"] }],
+                LastContactAt = start,
+                LastFailure = new ScimFailure(ScimProblem.SomeoneWaits, start),
+            },
         };
         _folder.OpenStore().Update(_ => state);
 
@@ -59,9 +81,49 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal(state.Setups.AsEnumerable(), loaded.Setups);
         Assert.Equal(state.Waiting.AsEnumerable(), loaded.Waiting);
         Assert.Equal(state.Sessions.AsEnumerable(), loaded.Sessions);
-        var link = Assert.Single(loaded.Links);
-        Assert.Equal(state.Links[0] with { ScimUser = null }, link with { ScimUser = null });
-        Assert.False(link.ScimUser!.Value.GetProperty("active").GetBoolean());
+        Assert.Equal(state.Links.AsEnumerable(), loaded.Links);
+        var user1 = Assert.Single(loaded.Scim.Users);
+        Assert.Equal("Zoë", user1.Username);
+        Assert.Equal("""{"userName":"Zoë","more":[1.50,null]}""", JsonSerializer.Serialize(user1.Data, Relaxed));
+        Assert.Equal(state.Scim.Users[0], user1 with { Data = state.Scim.Users[0].Data });
+        var group = Assert.Single(loaded.Scim.Groups);
+        Assert.Equal(["person-1"], group.Members.AsEnumerable());
+        Assert.Equal(state.Scim.Groups[0], group with { Members = state.Scim.Groups[0].Members });
+        Assert.Equal(
+            state.Scim, loaded.Scim with { Users = state.Scim.Users, Groups = state.Scim.Groups });
+    }
+
+    /// <summary>The file as version 1 of the plugin wrote it.</summary>
+    [Fact]
+    public void The_file_of_an_older_version_is_taken_over_and_kept_as_the_backup()
+    {
+        const string Old = """
+            {"SchemaVersion":1,
+             "Settings":{"PublicUrl":"https://example.com","IssuerUrl":"https://id.example.com","ClientId":"client",
+               "ClientSecret":"secret","GroupName":"family","RecoveryAdminId":"11111111-1111-1111-1111-111111111111"},
+             "Links":[{"Person":{"Issuer":"https://id.example.com","Subject":"person-1"},"UserId":"22222222-2222-2222-2222-222222222222",
+               "Username":"alice","LinkedAt":"2026-01-02T03:04:05+00:00","CreatedByPlugin":true,"Access":"Granted",
+               "DisabledByPlugin":false,"PreviousPasswordProviderId":"provider","ScimUser":null}],
+             "Setups":[],
+             "Waiting":[{"Person":{"Issuer":"https://id.example.com","Subject":"person-2"},"Username":"bob","Reason":"UsernameTaken",
+               "Since":"2026-01-02T03:04:05+00:00"}],
+             "Sessions":[{"Person":{"Issuer":"https://id.example.com","Subject":"person-1"},"PocketIdSessionId":"sid",
+               "UserId":"22222222-2222-2222-2222-222222222222","DeviceId":"device","TokenHash":"hash","StartedAt":"2026-01-02T03:04:05+00:00"}]}
+            """;
+        File.WriteAllText(_folder.StateFile, Old);
+        var store = _folder.OpenStore();
+        Assert.Equal(StoreCondition.Ready, store.Condition);
+        Assert.Equal(Old, File.ReadAllText(_folder.StateFile));
+        Assert.Equal("family", store.Current.Settings!.GroupName);
+        Assert.Null(store.Current.Settings.ScimGroupId);
+        Assert.Equal(("alice", AccessState.Granted, false), (store.Current.Links[0].Username, store.Current.Links[0].Access, store.Current.Links[0].Closing));
+        Assert.Equal("bob", Assert.Single(store.Current.Waiting).Username);
+        Assert.Equal("sid", Assert.Single(store.Current.Sessions).PocketIdSessionId);
+        Assert.Null(store.Current.Scim.TokenHash);
+
+        store.Update(s => s);
+        Assert.Equal(Old, File.ReadAllText(_folder.StateFile + ".bak"));
+        Assert.Equal("alice", Assert.Single(_folder.OpenStore().Current.Links).Username);
     }
 
     [Fact]
@@ -77,7 +139,10 @@ public sealed class StateStoreTests : IDisposable
     [InlineData("""{"SchemaVersion":0,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[]}""", StoreCondition.Damaged)]
     [InlineData("""{"SchemaVersion":1,"Settings":null,"Links":null,"Setups":[],"Waiting":[],"Sessions":[]}""", StoreCondition.Damaged)]
     [InlineData("""{"SchemaVersion":1,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"New":1}""", StoreCondition.Damaged)]
-    [InlineData("""{"SchemaVersion":2,"SomethingNew":true}""", StoreCondition.NewerVersion)]
+    [InlineData("""{"SchemaVersion":1,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":null}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":2,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[]}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":2,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":null}}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":3,"SomethingNew":true}""", StoreCondition.NewerVersion)]
     public void A_file_that_cannot_be_trusted_stops_everything_and_stays_as_it_is(string content, StoreCondition condition)
     {
         File.WriteAllText(_folder.StateFile, content);

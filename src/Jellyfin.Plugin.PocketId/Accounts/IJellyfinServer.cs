@@ -87,6 +87,15 @@ public interface IJellyfinServer
     /// <returns>A task.</returns>
     Task SetDisabledAsync(Guid id, bool disabled);
 
+    /// <summary>
+    /// Gets a number that Jellyfin counts up whenever the "disabled" setting is written: by the plugin only when it
+    /// changes, and by one each time an administrator saves the user's settings. Enabling and disabling an
+    /// account by hand therefore adds at least two.
+    /// </summary>
+    /// <param name="id">The user ID.</param>
+    /// <returns>The number.</returns>
+    uint GetDisabledVersion(Guid id);
+
     /// <summary>Makes the checks that Jellyfin makes for a password but not in <c>AuthenticateDirect</c>.</summary>
     /// <param name="id">The user ID.</param>
     /// <param name="address">The client's address.</param>
@@ -111,4 +120,9 @@ public interface IJellyfinServer
     /// <param name="tokenHash">The token's hash.</param>
     /// <returns>A task.</returns>
     Task EndSessionAsync(Guid userId, string tokenHash);
+
+    /// <summary>Ends all sessions of a user, also those started with a password or in an app.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <returns>A task.</returns>
+    Task EndAllSessionsAsync(Guid userId);
 }

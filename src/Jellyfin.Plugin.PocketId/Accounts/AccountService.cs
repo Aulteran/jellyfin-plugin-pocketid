@@ -9,7 +9,14 @@ namespace Jellyfin.Plugin.PocketId.Accounts;
 /// <param name="Person">Who they are.</param>
 /// <param name="Username">Their Pocket ID username, if it was sent.</param>
 /// <param name="SessionId">Their Pocket ID session, if it was sent.</param>
-public sealed record PocketIdIdentity(PersonKey Person, string? Username, string? SessionId);
+public sealed record PocketIdIdentity(PersonKey Person, string? Username, string? SessionId)
+{
+    /// <summary>
+    /// Gets when Pocket ID was asked, by this server's clock. An answer from before the person lost access
+    /// does not give it back. Left out, it counts as old.
+    /// </summary>
+    public DateTimeOffset AskedAt { get; init; }
+}
 
 /// <summary>Why the plugin did not do what was asked.</summary>
 public enum AccountProblem
@@ -73,42 +80,24 @@ public sealed partial class AccountService(
     public Task<Guid> PrepareSignInAsync(PocketIdIdentity identity) => LockedAsync(async () =>
     {
         var person = identity.Person;
-        var link = store.Current.LinkOf(person);
-        if (link is not null && server.Find(link.UserId) is null)
+        var link = FindLink(person);
+        if (link is { Access: AccessState.Removed or AccessState.Disabled } && link.AccessChangedAt >= identity.AskedAt)
         {
-            // An administrator deleted the account. The person still has access, so they start again.
-            Log.LinkedUserGone(logger, link.UserId);
-            store.Update(s => s.WithoutLink(person).WithoutSetup(person));
-            link = null;
+            throw new AccountProblemException(AccountProblem.AccessChanged);
         }
 
-        if (link is null || store.Current.Setups.Any(s => s.Person == person))
+        if (link is null || store.Current.IsUnfinished(person))
         {
-            return await CreateAsync(person, identity.Username).ConfigureAwait(false);
+            return await CreateAsync(person, identity.Username, AccessState.Granted, s => s.WithConfirmedAccess(person))
+                .ConfigureAwait(false);
         }
 
-        if (server.Find(link.UserId)!.IsDisabled)
+        if (server.Find(link.UserId)!.IsDisabled && !link.DisabledByPlugin)
         {
-            if (!link.DisabledByPlugin)
-            {
-                throw new AccountProblemException(AccountProblem.AccountDisabled);
-            }
-
-            await server.SetDisabledAsync(link.UserId, false).ConfigureAwait(false);
-            Log.EnabledAgain(logger, link.UserId);
+            throw new AccountProblemException(AccountProblem.AccountDisabled);
         }
 
-        var updated = link with
-        {
-            Access = AccessState.Granted,
-            DisabledByPlugin = false,
-            Username = identity.Username ?? link.Username,
-        };
-        if (updated != link)
-        {
-            store.Update(s => s.WithLink(updated));
-        }
-
+        await OpenAsync(link, identity.Username, s => s.WithConfirmedAccess(person)).ConfigureAwait(false);
         return link.UserId;
     });
 
@@ -199,13 +188,14 @@ public sealed partial class AccountService(
             throw new AccountProblemException(AccountProblem.PersonAlreadyLinked);
         }
 
-        store.Update(s => s.WithoutWaiting(person).WithoutSetup(person).WithLink(new AccountLink
+        store.Update(s => (proof is null ? s : s.WithConfirmedAccess(person)).WithoutWaiting(person).WithoutSetup(person).WithLink(new AccountLink
         {
             Person = person,
             UserId = userId,
             Username = username ?? s.Waiting.FirstOrDefault(w => w.Person == person)?.Username,
             LinkedAt = time.GetUtcNow(),
             Access = proof is null ? AccessState.Unknown : AccessState.Granted,
+            AccessChangedAt = time.GetUtcNow(),
             PreviousPasswordProviderId = user.PasswordProviderId,
         }));
         Log.Linked(logger, userId);
@@ -229,11 +219,15 @@ public sealed partial class AccountService(
             await server.EndSessionAsync(session.UserId, session.TokenHash).ConfigureAwait(false);
         }
 
-        store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person));
+        // If Pocket ID still sends the person, the next sync decides about them from the beginning.
+        store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person).WithoutScimUser(link.Person));
         Log.Unlinked(logger, userId);
     });
 
-    /// <summary>Creates the account of a waiting person under a name an administrator chose.</summary>
+    /// <summary>
+    /// Creates the account of a waiting person under a name an administrator chose. It stays disabled until
+    /// Pocket ID confirms the person's access, at their next sign-in or in the next sync.
+    /// </summary>
     /// <param name="person">The person.</param>
     /// <param name="username">The Jellyfin username.</param>
     /// <returns>The Jellyfin user ID.</returns>
@@ -244,7 +238,7 @@ public sealed partial class AccountService(
             ?? throw new AccountProblemException(AccountProblem.NotFound);
         try
         {
-            return await CreateAsync(person, username).ConfigureAwait(false);
+            return await CreateAsync(person, username, AccessState.Unknown, s => s).ConfigureAwait(false);
         }
         catch (AccountProblemException exception) when (exception.Problem == AccountProblem.Waiting)
         {
@@ -284,14 +278,26 @@ public sealed partial class AccountService(
             }
         }
 
-        store.Update(s => s with { Settings = settings });
+        store.Update(s => s with
+        {
+            Settings = settings,
+            Scim = s.Settings?.IssuerUrl != settings.IssuerUrl
+                // The token was given to the other Pocket ID, and what that one sent says nothing about this one.
+                ? ScimState.Empty
+                // Without any group known, Pocket ID sends all of them again, and the members are compared then.
+                : s.Settings?.ScimGroupId != settings.ScimGroupId ? s.Scim with { Groups = [] } : s.Scim,
+        });
         return Task.CompletedTask;
     });
 
-    /// <summary>After a restart, closes accounts whose creation was cut off and forgets sessions that ended.</summary>
+    /// <summary>
+    /// After a restart, finishes taking access away, closes accounts whose creation was cut off and forgets sessions
+    /// that ended.
+    /// </summary>
     /// <returns>A task.</returns>
     public Task RecoverAsync() => LockedAsync(async () =>
     {
+        await EnforceAllAsync().ConfigureAwait(false);
         foreach (var setup in store.Current.Setups)
         {
             var user = FindUnfinished(setup);
@@ -311,16 +317,11 @@ public sealed partial class AccountService(
             }
         }
 
-        // An account that is enabled is not disabled by the plugin, whoever enabled it.
-        foreach (var link in store.Current.Links.Where(l => l.DisabledByPlugin && server.Find(l.UserId) is { IsDisabled: false }))
-        {
-            store.Update(s => s.WithLink(link with { DisabledByPlugin = false }));
-        }
-
         if (RemoveDead(store.Current).Length != store.Current.Sessions.Length)
         {
             store.Update(s => s with { Sessions = RemoveDead(s) });
         }
+
     });
 
     /// <inheritdoc />
@@ -335,9 +336,10 @@ public sealed partial class AccountService(
     /// <summary>
     /// Creates an account, or finishes one that was cut off. Jellyfin makes a new account enabled and
     /// without a password, so it first gets a random name that nobody can guess. It gets its real name
-    /// and is enabled only after the password and the link are saved.
+    /// and is enabled only after the password and the link are saved, and only if access is granted.
     /// </summary>
-    private async Task<Guid> CreateAsync(PersonKey person, string? username)
+    private async Task<Guid> CreateAsync(
+        PersonKey person, string? username, AccessState access, Func<PocketIdState, PocketIdState> also)
     {
         var setup = store.Current.Setups.FirstOrDefault(s => s.Person == person);
         var user = setup is null ? null : FindUnfinished(setup);
@@ -369,7 +371,7 @@ public sealed partial class AccountService(
                 Username = username,
                 LinkedAt = time.GetUtcNow(),
                 CreatedByPlugin = true,
-                Access = AccessState.Granted,
+                Access = access,
                 PreviousPasswordProviderId = user.PasswordProviderId,
             }));
         }
@@ -388,10 +390,22 @@ public sealed partial class AccountService(
             }
         }
 
-        await server.SetDisabledAsync(user.Id, false).ConfigureAwait(false);
+        var enable = access == AccessState.Granted;
+        if (enable)
+        {
+            await server.SetDisabledAsync(user.Id, false).ConfigureAwait(false);
+        }
+
         try
         {
-            store.Update(s => s.WithoutSetup(person).WithoutWaiting(person));
+            store.Update(s => also(s).WithoutSetup(person).WithoutWaiting(person).WithLink(s.LinkOf(person)! with
+            {
+                Username = username,
+                Access = access,
+                AccessChangedAt = time.GetUtcNow(),
+                DisabledByPlugin = !enable,
+                DisabledVersion = enable ? null : server.GetDisabledVersion(user.Id),
+            }));
         }
         catch
         {

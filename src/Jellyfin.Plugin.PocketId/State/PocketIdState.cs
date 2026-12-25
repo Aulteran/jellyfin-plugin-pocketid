@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Text.Json;
 
 namespace Jellyfin.Plugin.PocketId.State;
 
@@ -7,7 +6,7 @@ namespace Jellyfin.Plugin.PocketId.State;
 public sealed record PocketIdState
 {
     /// <summary>The only file format this version reads and writes.</summary>
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     /// <summary>Gets the state before anything has been set up.</summary>
     public static PocketIdState Empty { get; } = new()
@@ -18,6 +17,7 @@ public sealed record PocketIdState
         Setups = [],
         Waiting = [],
         Sessions = [],
+        Scim = ScimState.Empty,
     };
 
     /// <summary>Gets the file format.</summary>
@@ -37,6 +37,9 @@ public sealed record PocketIdState
 
     /// <summary>Gets the Jellyfin sessions started from Pocket ID.</summary>
     public required ImmutableArray<LinkedSession> Sessions { get; init; }
+
+    /// <summary>Gets what Pocket ID sent over SCIM.</summary>
+    public required ScimState Scim { get; init; }
 
     /// <summary>Finds the link of a person.</summary>
     /// <param name="person">The person.</param>
@@ -87,6 +90,39 @@ public sealed record PocketIdState
     public PocketIdState WithoutWaiting(PersonKey person) =>
         this with { Waiting = Waiting.RemoveAll(w => w.Person == person) };
 
+    /// <summary>Checks whether a person's account is still being created.</summary>
+    /// <param name="person">The person.</param>
+    /// <returns>Whether the account is unfinished.</returns>
+    public bool IsUnfinished(PersonKey person) => Setups.Any(s => s.Person == person);
+
+    /// <summary>Finds what Pocket ID sent about a person.</summary>
+    /// <param name="person">The person.</param>
+    /// <returns>The SCIM user, or null.</returns>
+    public ScimUser? ScimUserOf(PersonKey person) => Scim.Users.FirstOrDefault(u => u.Person == person);
+
+    /// <summary>Adds or replaces what Pocket ID sent about a person.</summary>
+    /// <param name="user">The SCIM user.</param>
+    /// <returns>The new state.</returns>
+    public PocketIdState WithScimUser(ScimUser user) =>
+        this with { Scim = Scim with { Users = Scim.Users.RemoveAll(u => u.Person == user.Person).Add(user) } };
+
+    /// <summary>Forgets what Pocket ID sent about a person.</summary>
+    /// <param name="person">The person.</param>
+    /// <returns>The new state.</returns>
+    public PocketIdState WithoutScimUser(PersonKey person) =>
+        this with { Scim = Scim with { Users = Scim.Users.RemoveAll(u => u.Person == person) } };
+
+    /// <summary>
+    /// Records that Pocket ID has just confirmed a person's access in an ID token. Without this, SCIM
+    /// would answer Pocket ID with something older, and Pocket ID would not notice the difference.
+    /// </summary>
+    /// <param name="person">The person.</param>
+    /// <returns>The new state.</returns>
+    public PocketIdState WithConfirmedAccess(PersonKey person) =>
+        ScimUserOf(person) is { } user && (!user.Active || !user.InGroup)
+            ? WithScimUser(user with { Active = true, InGroup = true })
+            : this;
+
     /// <summary>Finds a broken rule. Such a state is never saved, and a file that holds one is damaged.</summary>
     /// <returns>The broken rule, or null.</returns>
     public string? FindBrokenRule()
@@ -107,9 +143,15 @@ public sealed record PocketIdState
         }
 
         if (Setups.DistinctBy(s => s.Person).Count() != Setups.Length
-            || Waiting.DistinctBy(w => w.Person).Count() != Waiting.Length)
+            || Waiting.DistinctBy(w => w.Person).Count() != Waiting.Length
+            || Scim.Users.DistinctBy(u => u.Person).Count() != Scim.Users.Length)
         {
             return "a person is listed twice";
+        }
+
+        if (Scim.Users.Any(u => !u.Person.IsValid || u.Data.ValueKind != System.Text.Json.JsonValueKind.Object) || Scim.Groups.DistinctBy(g => g.Id).Count() != Scim.Groups.Length)
+        {
+            return "the SCIM data is inconsistent";
         }
 
         return Settings?.RecoveryAdminId is { } recovery && LinkOf(recovery) is not null
@@ -177,8 +219,20 @@ public sealed record AccountLink
     /// <summary>Gets the authentication provider the account had when it was linked.</summary>
     public string? PreviousPasswordProviderId { get; init; }
 
-    /// <summary>Gets the user as Pocket ID last sent it over SCIM.</summary>
-    public JsonElement? ScimUser { get; init; }
+    /// <summary>Gets when <see cref="Access"/> last changed, by this server's clock.</summary>
+    public DateTimeOffset? AccessChangedAt { get; init; }
+
+    /// <summary>Gets a value indicating whether access is gone and the sessions or the account may still be open.</summary>
+    public bool Closing { get; init; }
+
+    /// <summary>
+    /// Gets Jellyfin's version number of the "disabled" setting after the plugin set it. Jellyfin counts it up on
+    /// every change, so it shows whether somebody else may have changed the setting unseen.
+    /// </summary>
+    public uint? DisabledVersion { get; init; }
+
+    /// <summary>Gets since when a Jellyfin administrator without access has kept an enabled account. A warning.</summary>
+    public DateTimeOffset? AdminKeptSince { get; init; }
 }
 
 /// <summary>An account whose creation has begun. Written before Jellyfin is asked, so that a crash leaves a trace.</summary>

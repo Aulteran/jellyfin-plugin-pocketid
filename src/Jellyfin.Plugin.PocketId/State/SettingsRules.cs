@@ -11,8 +11,15 @@ namespace Jellyfin.Plugin.PocketId.State;
 /// <param name="ClientSecret">The OIDC client secret, or null to keep the stored one.</param>
 /// <param name="GroupName">The Pocket ID group.</param>
 /// <param name="RecoveryAdminId">The recovery administrator, or null to keep the stored one.</param>
+/// <param name="ScimGroupId">The group's ID in Pocket ID, empty for none, or null to keep the stored one.</param>
 public sealed record SettingsInput(
-    string? PublicUrl, string? IssuerUrl, string? ClientId, string? ClientSecret, string? GroupName, Guid? RecoveryAdminId)
+    string? PublicUrl,
+    string? IssuerUrl,
+    string? ClientId,
+    string? ClientSecret,
+    string? GroupName,
+    Guid? RecoveryAdminId,
+    string? ScimGroupId = null)
 {
     /// <summary>Leaves the secret out.</summary>
     /// <returns>The type name.</returns>
@@ -59,6 +66,16 @@ public static partial class SettingsRules
             problems["groupName"] = "Enter the group's name exactly as in Pocket ID, without spaces around it.";
         }
 
+        var groupId = input.ScimGroupId ?? stored?.ScimGroupId;
+        if (string.IsNullOrEmpty(groupId))
+        {
+            groupId = null;
+        }
+        else if (!IsResourceId(groupId))
+        {
+            problems["scimGroupId"] = "Enter the group's ID, which is at the end of the group's address in Pocket ID.";
+        }
+
         settings = problems.Count > 0 ? null : new PocketIdSettings
         {
             PublicUrl = publicUrl!,
@@ -68,9 +85,15 @@ public static partial class SettingsRules
             GroupName = input.GroupName!,
             // It can be replaced but not cleared: without one, the old one could be linked.
             RecoveryAdminId = input.RecoveryAdminId ?? stored?.RecoveryAdminId,
+            ScimGroupId = groupId,
         };
         return settings is not null;
     }
+
+    /// <summary>Checks a Pocket ID user or group ID that is used in SCIM addresses. Pocket ID uses UUIDs.</summary>
+    /// <param name="id">The ID.</param>
+    /// <returns>Whether it can be used.</returns>
+    public static bool IsResourceId(string? id) => id is not null && ResourceIdPattern().IsMatch(id);
 
     private static string? CheckUrl(string? value, string field, Dictionary<string, string> problems)
     {
@@ -103,6 +126,9 @@ public static partial class SettingsRules
 
     [GeneratedRegex(@"\A[\x21-\x7E]{1,512}\z")]
     private static partial Regex ClientIdPattern();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z")]
+    private static partial Regex ResourceIdPattern();
 
     [GeneratedRegex(@"\A(/[A-Za-z0-9._~-]+)*\z")]
     private static partial Regex PathPattern();

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Jellyfin.Plugin.PocketId.Admin;
+using Jellyfin.Plugin.PocketId.Scim;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -36,7 +37,17 @@ public sealed class ControllerRulesTests
     [Fact]
     public void Only_these_actions_are_open_to_everyone() => Assert.Equal(
         ["SignInController.Callback", "SignInController.Complete", "SignInController.Start"],
-        Actions.Where(a => a.GetCustomAttributes().Any(x => x is IAllowAnonymous)).Select(a => $"{a.DeclaringType!.Name}.{a.Name}").Order());
+        Actions.Where(a => a.GetCustomAttributes().Any(x => x is IAllowAnonymous))
+            .Where(a => a.DeclaringType!.GetCustomAttribute<ScimTokenAttribute>() is null)
+            .Select(a => $"{a.DeclaringType!.Name}.{a.Name}").Order());
+
+    [Fact]
+    public void Every_SCIM_action_needs_the_token()
+    {
+        var scim = Actions.Where(a => a.DeclaringType!.Namespace == typeof(ScimController).Namespace).ToList();
+        Assert.Equal(10, scim.Count);
+        Assert.All(scim, a => Assert.NotNull(a.DeclaringType!.GetCustomAttribute<ScimTokenAttribute>()));
+    }
 
     [Fact]
     public void Every_admin_action_needs_a_Jellyfin_administrator()

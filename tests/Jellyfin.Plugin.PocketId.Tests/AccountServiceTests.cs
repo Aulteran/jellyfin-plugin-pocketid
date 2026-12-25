@@ -457,7 +457,7 @@ public sealed class AccountServiceTests : IDisposable
     private static PocketIdIdentity Person(string subject) => Person(subject, subject);
 
     private static PocketIdIdentity Person(string subject, string? name) =>
-        new(new PersonKey("https://id.example.com", subject), name, "sid-" + subject);
+        new(new PersonKey("https://id.example.com", subject), name, "sid-" + subject) { AskedAt = DateTimeOffset.MaxValue };
 
     private static async Task AssertProblemAsync(AccountProblem expected, Func<Task> action) =>
         Assert.Equal(expected, (await Assert.ThrowsAsync<AccountProblemException>(action)).Problem);

@@ -21,6 +21,12 @@ public sealed record PocketIdSettings
     /// <summary>Gets the local administrator that is never linked and can always use a password.</summary>
     public Guid? RecoveryAdminId { get; init; }
 
+    /// <summary>
+    /// Gets the Pocket ID ID of the group in <see cref="GroupName"/>, or null while it is not known. SCIM sends a
+    /// group's ID and its friendly name but not the name that is in ID tokens.
+    /// </summary>
+    public string? ScimGroupId { get; init; }
+
     /// <summary>Gets the origin of <see cref="PublicUrl"/>, as browsers send it.</summary>
     internal string PublicOrigin => new Uri(PublicUrl).GetLeftPart(UriPartial.Authority);
 

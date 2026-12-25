@@ -11,6 +11,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<Guid, JellyfinUser> _users = [];
+    private readonly Dictionary<Guid, uint> _versions = [];
     private readonly Dictionary<string, Guid> _tokens = [];
 
     /// <summary>Gets or sets what runs before a change, named by the method. It may throw, as a crash would.</summary>
@@ -55,6 +56,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
         lock (_lock)
         {
             _users.Add(user.Id, user);
+            _versions.Add(user.Id, 0);
         }
 
         return user;
@@ -68,13 +70,34 @@ internal sealed class FakeJellyfin : IJellyfinServer
         }
     }
 
+    /// <summary>Changes a user as an administrator does on Jellyfin's pages, which always counts as a change.</summary>
     public void Change(Guid id, Func<JellyfinUser, JellyfinUser> change)
     {
         lock (_lock)
         {
             _users[id] = change(_users[id]);
+            _versions[id]++;
         }
     }
+
+    public uint GetDisabledVersion(Guid id)
+    {
+        lock (_lock)
+        {
+            return _versions[id];
+        }
+    }
+
+    public Task EndAllSessionsAsync(Guid userId) => ChangeAsync(nameof(EndAllSessionsAsync), () =>
+    {
+        lock (_lock)
+        {
+            foreach (var token in _tokens.Where(t => t.Value == userId).ToList())
+            {
+                _tokens.Remove(token.Key);
+            }
+        }
+    });
 
     public string NewToken(Guid id)
     {
@@ -128,7 +151,13 @@ internal sealed class FakeJellyfin : IJellyfinServer
     });
 
     public Task SetDisabledAsync(Guid id, bool disabled) =>
-        ChangeAsync(nameof(SetDisabledAsync), () => Change(id, u => u with { IsDisabled = disabled }));
+        ChangeAsync(nameof(SetDisabledAsync), () =>
+        {
+            if (Find(id)!.IsDisabled != disabled)
+            {
+                Change(id, u => u with { IsDisabled = disabled });
+            }
+        });
 
     public SignInRefusal? CheckSignIn(Guid id, IPAddress address) =>
         Find(id) is null or { IsDisabled: true } ? SignInRefusal.AccountDisabled : Refusal;

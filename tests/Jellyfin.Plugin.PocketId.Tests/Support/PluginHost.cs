@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Scim;
 using Jellyfin.Plugin.PocketId.State;
 using Jellyfin.Plugin.PocketId.Testing;
 using MediaBrowser.Common.Api;
@@ -22,6 +23,7 @@ namespace Jellyfin.Plugin.PocketId.Tests.Support;
 internal sealed class PluginHost : IAsyncDisposable
 {
     public const string Group = "jellyfin-users";
+    public const string GroupId = "group-family";
     public const string ApiKey = "an-api-key";
 
     private readonly TestFolder _folder = new();
@@ -53,31 +55,37 @@ internal sealed class PluginHost : IAsyncDisposable
         }
 
         host.Store = host._folder.OpenStore();
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddProvider(host.Log);
-        // Only what the plugin writes: Jellyfin's own logging is searched in the lab.
-        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton<TimeProvider>(host.Clock);
-        builder.Services.AddSingleton(host.Store);
-        builder.Services.AddSingleton<IJellyfinServer>(host.Jellyfin);
-        ServiceRegistrator.AddCore(builder.Services);
-        builder.Services.AddSingleton(host.Jellyfin);
-        builder.Services.AddControllers().AddApplicationPart(typeof(Plugin).Assembly);
-        builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TokenHandler>("Test", null);
-        builder.Services.AddAuthorizationBuilder().AddPolicy(Policies.RequiresElevation, p => p.RequireRole("Administrator"));
-        host._app = builder.Build();
-        host._app.UseAuthentication();
-        host._app.UseAuthorization();
-        host._app.MapControllers();
-        await host._app.StartAsync();
-        host.PublicUrl = $"http://localhost:{new Uri(host._app.Urls.Single()).Port}";
+        await host.StartServerAsync("http://127.0.0.1:0");
         if (setUp)
         {
             host.Configure(s => s);
         }
 
         return host;
+    }
+
+    private async Task StartServerAsync(string address)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddProvider(Log);
+        // Only what the plugin writes: Jellyfin's own logging is searched in the lab.
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
+        builder.WebHost.UseUrls(address.Replace("localhost", "127.0.0.1", StringComparison.Ordinal));
+        builder.Services.AddSingleton<TimeProvider>(Clock);
+        builder.Services.AddSingleton(Store);
+        builder.Services.AddSingleton<IJellyfinServer>(Jellyfin);
+        ServiceRegistrator.AddCore(builder.Services);
+        builder.Services.AddSingleton(Jellyfin);
+        builder.Services.AddControllers().AddApplicationPart(typeof(Plugin).Assembly)
+            .AddApplicationPart(typeof(PluginHost).Assembly);
+        builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TokenHandler>("Test", null);
+        builder.Services.AddAuthorizationBuilder().AddPolicy(Policies.RequiresElevation, p => p.RequireRole("Administrator"));
+        _app = builder.Build();
+        _app.UseAuthentication();
+        _app.UseAuthorization();
+        _app.MapControllers();
+        await _app.StartAsync();
+        PublicUrl = $"http://localhost:{new Uri(_app.Urls.Single()).Port}";
     }
 
     public void Configure(Func<PocketIdSettings, PocketIdSettings> change) => Store.Update(s => s with
@@ -89,8 +97,25 @@ internal sealed class PluginHost : IAsyncDisposable
             ClientId = Issuer.ClientId,
             ClientSecret = Issuer.ClientSecret,
             GroupName = Group,
+            ScimGroupId = GroupId,
         }),
     });
+
+    /// <summary>Turns SCIM on and returns a Pocket ID that knows the token.</summary>
+    public FakePocketIdSync NewSync() => new(this, _app.Services.GetRequiredService<ScimAccess>().CreateToken());
+
+    /// <summary>Stops the server and starts it again with what is in the file, as after a crash.</summary>
+    public async Task RestartAsync()
+    {
+        await _app.DisposeAsync();
+        Store = _folder.OpenStore();
+        await StartServerAsync(PublicUrl);
+        await Accounts.RecoverAsync();
+    }
+
+    public void FailWrites() => _folder.FailWrites();
+
+    public void AllowWrites() => _folder.AllowWrites();
 
     public TestBrowser NewBrowser() => new(this);
 

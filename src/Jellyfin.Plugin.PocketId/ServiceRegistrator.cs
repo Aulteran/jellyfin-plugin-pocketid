@@ -1,9 +1,11 @@
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Scim;
 using Jellyfin.Plugin.PocketId.SignIn;
 using Jellyfin.Plugin.PocketId.State;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -34,6 +36,9 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<SignInRequests>();
         services.AddSingleton<PocketIdClient>();
         services.AddSingleton<AccountService>();
+        services.AddSingleton<ScimAccess>();
+        services.AddSingleton<ScimService>();
+        services.Configure<MvcOptions>(options => options.Filters.Add(new UserEditFilter()));
     }
 
     /// <summary>Runs <see cref="AccountService.RecoverAsync"/> once. It never stops Jellyfin from starting.</summary>
