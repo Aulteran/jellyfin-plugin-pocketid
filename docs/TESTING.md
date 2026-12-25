@@ -53,7 +53,11 @@ for every new Jellyfin version:
    At Pocket ID choose "Other ways to sign in" and use a one-time code from its admin API.
 3. The settings page must open, signed in. Load `/web/` again: still signed in.
 
-Done on 2026-12-25 with Jellyfin 12.0 in a Chromium browser.
+4. Link an account: with a password session, `POST /PocketId/link` and open the returned address. The
+   page must name both accounts, and "Link accounts" must link them.
+
+Done on 2026-12-25 in a Chromium browser: steps 1 to 3 with Jellyfin 12.0, steps 2 to 4 with 12.4 (there
+opening the home page). Not tried: Safari, Firefox, a phone, HTTPS behind a proxy.
 
 ## Helpers
 
