@@ -104,6 +104,9 @@ public sealed class LinkPasswordTests : HostTest
         Setting,
         Everyone,
         Selected,
+
+        /// <summary>Jellyfin could not change the account yet, so it still has a provider that would accept the password.</summary>
+        SelectedAndPending,
     }
 
     [Theory]
@@ -112,6 +115,7 @@ public sealed class LinkPasswordTests : HostTest
     [InlineData(Without.Setting)]
     [InlineData(Without.Everyone)]
     [InlineData(Without.Selected)]
+    [InlineData(Without.SelectedAndPending)]
     public async Task An_account_without_a_usable_password_is_for_the_administrator(Without what)
     {
         // First when it becomes so at the last moment, then at Pocket ID, then before.
@@ -327,6 +331,8 @@ public sealed class LinkPasswordTests : HostTest
             default:
                 var recovery = Host.Jellyfin.Add("recovery", admin: true);
                 Host.Configure(s => s with { RecoveryAdminId = recovery.Id });
+                Host.Jellyfin.Before = step => _ = what == Without.SelectedAndPending
+                    && step.StartsWith(nameof(IJellyfinServer.SetPasswordProviderAsync), StringComparison.Ordinal) ? throw new IOException("crash") : 0;
                 await (what == Without.Everyone
                     ? Host.Accounts.SetPasswordsAsync(PasswordMode.RefuseEveryone, null)
                     : Host.Accounts.SetPasswordsAsync(PasswordMode.RefuseSelected, [_user.Id]));
