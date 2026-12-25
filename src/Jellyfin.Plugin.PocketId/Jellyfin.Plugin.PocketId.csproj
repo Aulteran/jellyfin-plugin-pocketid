@@ -3,5 +3,8 @@
     <RootNamespace>Jellyfin.Plugin.PocketId</RootNamespace>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Jellyfin.Plugin.PocketId.Tests" />
+  </ItemGroup>
   <Import Project="../../build/PluginDependencies.props" />
 </Project>
