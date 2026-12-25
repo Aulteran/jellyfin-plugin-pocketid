@@ -170,6 +170,11 @@ export default function (view) {
         } finally {
             trigger.disabled = false;
             focus();
+            // A disabled button loses the focus. After a question that was cancelled, nothing else has it, or still the closed dialog.
+            const active = document.activeElement;
+            if (visit === shown && (active === document.body || find('pidDialog').contains(active))) {
+                trigger.focus();
+            }
         }
     }
 
