@@ -68,17 +68,8 @@ public sealed class ConnectionTestTests : HostTest
     [Fact]
     public async Task A_large_answer_is_not_read_to_the_end()
     {
-        long sent = 0;
-        await using var large = await StartAsync(async c =>
-        {
-            var part = new byte[65536];
-            for (; sent < 200_000_000 && !c.RequestAborted.IsCancellationRequested; sent += part.Length)
-            {
-                await c.Response.Body.WriteAsync(part, c.RequestAborted);
-            }
-        });
+        await using var large = await StartAsync(EndlessAnswer.After(2 * 1024 * 1024).Invoke);
         Assert.Equal("""{"result":"NotSignInService"}""", await TestAsync(large.Address));
-        Assert.InRange(sent, 1, 50_000_000);
     }
 
     [Fact]

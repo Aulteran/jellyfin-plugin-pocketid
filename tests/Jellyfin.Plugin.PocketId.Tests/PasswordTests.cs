@@ -492,26 +492,30 @@ public sealed class PasswordTests : HostTest
         }
 
         AddPeople();
+        await Browser.SignInAsync();
         var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var gate = new ManualResetEventSlim();
         Host.Jellyfin.Before = step =>
         {
             order.Enqueue(step);
-            gate.Wait(TimeSpan.FromSeconds(10));
+            first.TrySetResult();
+            Assert.True(gate.Wait(TimeSpan.FromSeconds(60)));
         };
         var all = Host.Accounts.SetPasswordsAsync(PasswordMode.RefuseEveryone, null);
-        for (var i = 0; order.IsEmpty && i < 1000; i++)
-        {
-            await Task.Delay(5);
-        }
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(60));
 
-        // Noted at once: on a busy machine, all the other changes can be done before a queued task gets its turn.
-        var logout = Host.Accounts.UnlinkAsync(Guid.NewGuid()).ContinueWith(
-            _ => order.Enqueue("other work"), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        await Task.Delay(50);
+        // The first account is being changed. When this returns, the logout waits for its turn. What it does is noted
+        // during its turn, so it does not matter how fast this computer is.
+        var logout = Host.Accounts.SignOutAsync(new PocketIdLogout(
+            Host.Issuer.Issuer, Host.Issuer.Subject, null, "logout-1", Host.Clock.GetUtcNow().AddMinutes(2)));
+        Assert.False(logout.IsCompleted);
         gate.Set();
-        await Task.WhenAll(all, logout);
-        Assert.NotEqual("other work", order.Last());
+        await Task.WhenAll(all, logout).WaitAsync(TimeSpan.FromSeconds(60));
+        var steps = order.ToList();
+        var turn = steps.IndexOf(nameof(FakeJellyfin.EndAllSessionsAsync));
+        Assert.InRange(turn, 1, 3);
+        Assert.InRange(steps.Skip(turn).Count(s => s.StartsWith(nameof(FakeJellyfin.SetPasswordProviderAsync), StringComparison.Ordinal)), 20, int.MaxValue);
     }
 
     private static string? Text(JsonNode? node) => node?.GetValue<string>();
