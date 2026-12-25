@@ -107,13 +107,17 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
     /// <returns>The running issuer.</returns>
     public static async Task<FakeOidcIssuer> StartAsync()
     {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        var issuer = new FakeOidcIssuer(builder.Build());
-        issuer.MapEndpoints();
-        await issuer._app.StartAsync();
-        issuer.Issuer = $"http://localhost:{new Uri(issuer._app.Urls.Single()).Port}";
+        FakeOidcIssuer issuer = null!;
+        var address = await LocalPort.StartAsync(async url =>
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls(url);
+            issuer = new FakeOidcIssuer(builder.Build());
+            issuer.MapEndpoints();
+            await issuer._app.StartAsync();
+        });
+        issuer.Issuer = address;
         return issuer;
     }
 

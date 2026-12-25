@@ -23,26 +23,31 @@ internal sealed class ScimRecorder : IAsyncDisposable
     private readonly Lock _lock = new();
     private List<ScimExchange> _seen = [];
 
-    private ScimRecorder(Lab lab)
+    private ScimRecorder(Lab lab, string address)
     {
         _lab = lab;
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.WebHost.UseUrls(address);
         _app = builder.Build();
         _app.Run(ForwardAsync);
     }
 
     /// <summary>Gets the address for Pocket ID.</summary>
-    public string Endpoint => $"http://localhost:{new Uri(_app.Urls.Single()).Port}/scim/v2";
+    public string Endpoint { get; private set; } = string.Empty;
 
     /// <summary>Gets or sets which answers get lost on the way back, although Jellyfin has done the work.</summary>
     public Func<HttpRequest, bool> Lose { get; set; } = _ => false;
 
     public static async Task<ScimRecorder> StartAsync(Lab lab)
     {
-        var recorder = new ScimRecorder(lab);
-        await recorder._app.StartAsync();
+        ScimRecorder recorder = null!;
+        var address = await LocalPort.StartAsync(url =>
+        {
+            recorder = new ScimRecorder(lab, url);
+            return recorder._app.StartAsync();
+        });
+        recorder.Endpoint = address + "/scim/v2";
         return recorder;
     }
 

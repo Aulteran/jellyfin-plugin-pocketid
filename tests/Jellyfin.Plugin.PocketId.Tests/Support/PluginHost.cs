@@ -55,7 +55,7 @@ internal sealed class PluginHost : IAsyncDisposable
         }
 
         host.Store = host._folder.OpenStore();
-        await host.StartServerAsync("http://127.0.0.1:0");
+        host.PublicUrl = await LocalPort.StartAsync(host.StartServerAsync);
         if (setUp)
         {
             host.Configure(s => s);
@@ -70,7 +70,7 @@ internal sealed class PluginHost : IAsyncDisposable
         builder.Logging.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddProvider(Log);
         // Only what the plugin writes: Jellyfin's own logging is searched in the lab.
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.None);
-        builder.WebHost.UseUrls(address.Replace("localhost", "127.0.0.1", StringComparison.Ordinal));
+        builder.WebHost.UseUrls(address);
         builder.Services.AddSingleton<TimeProvider>(Clock);
         builder.Services.AddSingleton(Store);
         builder.Services.AddSingleton<IJellyfinServer>(Jellyfin);
@@ -85,7 +85,6 @@ internal sealed class PluginHost : IAsyncDisposable
         _app.UseAuthorization();
         _app.MapControllers();
         await _app.StartAsync();
-        PublicUrl = $"http://localhost:{new Uri(_app.Urls.Single()).Port}";
     }
 
     public void Configure(Func<PocketIdSettings, PocketIdSettings> change) => Store.Update(s => s with

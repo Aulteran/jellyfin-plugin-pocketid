@@ -24,7 +24,8 @@ public sealed class SignInTests : HostTest
         Assert.Equal(user.Id, Host.Jellyfin.UserOfToken(answer["accessToken"]!.GetValue<string>()));
         Assert.Equal("fake-server", answer["serverId"]!.GetValue<string>());
         Assert.Equal($"{Host.PublicUrl}/web/#/movies", answer["returnUrl"]!.GetValue<string>());
-        Assert.Equal(new ClientDevice("device-1", "Firefox", IPAddress.Loopback), Assert.Single(Host.Jellyfin.Devices));
+        var device = Assert.Single(Host.Jellyfin.Devices);
+        Assert.Equal(("device-1", "Firefox", true), (device.DeviceId, device.DeviceName, IPAddress.IsLoopback(device.Address)));
         var session = Assert.Single(Host.Store.Current.Sessions);
         Assert.Equal((Host.Issuer.Subject, "sid-1"), (session.Person.Subject, session.PocketIdSessionId));
 
