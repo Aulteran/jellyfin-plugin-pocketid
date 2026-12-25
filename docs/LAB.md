@@ -5,7 +5,7 @@ plugin. `scripts/lab.py` sets it up, runs it and deletes it. It never touches a 
 
 ## Set it up
 
-You need Python 3.9 or later and `lsof`. Everything else goes in one folder of your choice, outside
+You need Python 3.9 or later, `lsof` and `openssl`. Everything else goes in one folder of your choice, outside
 the repository. Nothing is installed system-wide.
 
 ```sh
@@ -60,7 +60,7 @@ installs the plugin, restarts Jellyfin, checks that the plugin is active and giv
 | `all` | See above |
 | `verify` | Builds, then runs every test including the [assumption probes](ASSUMPTIONS.md) from clean data. Stops the servers |
 | `rounds`, `unit-tests` | Parts of `verify`, without building |
-| `start`, `stop`, `status` | Start, stop or list the two servers |
+| `start`, `stop`, `status` | Start, stop or list the two servers and the HTTPS proxy |
 | `reset` | Delete the lab's data. Refuses while a server runs |
 | `seed` | Finish the setup of both servers and create the test data |
 | `build` | Build the plugin and write `artifacts/pocketid_<version>.zip` |
@@ -71,8 +71,8 @@ installs the plugin, restarts Jellyfin, checks that the plugin is active and giv
 | `dotnet ...` | Run the lab's .NET SDK, for example `lab.py dotnet build` |
 
 Options go before the command. `--jellyfin 12.4` picks another Jellyfin; each version has its own
-data. Jellyfin uses port 18096 and Pocket ID ports 18411 and 18414. Change them with
-`POCKETID_LAB_JELLYFIN_PORT`, `POCKETID_LAB_POCKETID_PORT` and `POCKETID_LAB_CLUSTER_PORT`, then
+data. Jellyfin uses port 18096, its HTTPS proxy 18443 and Pocket ID ports 18411 and 18414. Change them with
+`POCKETID_LAB_JELLYFIN_PORT`, `POCKETID_LAB_HTTPS_PORT`, `POCKETID_LAB_POCKETID_PORT` and `POCKETID_LAB_CLUSTER_PORT`, then
 `reset`, because the addresses are stored in the data.
 
 ### Two at once
@@ -98,12 +98,12 @@ All of this is in `$POCKETID_LAB/data`, or `data-2` and so on:
 - `credentials.json`: every generated password, key and ID, readable only by you. New on every reset.
 - `jellyfin-<version>/`, `pocket-id/`: the servers' own data.
 - `media/`: two films and one episode, five seconds of test pattern each, made by the lab's ffmpeg.
-- `run/`: process records and the servers' console output.
+- `run/`: process records, the servers' console output, and the certificate and key of the HTTPS proxy.
 
 | Server | Seeded with |
 |---|---|
 | Jellyfin | `lab-admin` and `lab-recovery` (administrators), `lab-viewer` and `lab-local` (ordinary); libraries Movies and Shows |
-| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback`, also below `/lab-base`, and the logout address `/PocketId/backchannel-logout` |
+| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback`, also below `/lab-base` and over HTTPS, and the logout address `/PocketId/backchannel-logout` |
 
 The plugin is set up with this client, the group `jellyfin-users` and `lab-recovery` as recovery
 administrator.
@@ -111,6 +111,10 @@ administrator.
 Two things differ from an ordinary Jellyfin. Remote access is on and localhost is a known proxy, so a
 request with `X-Forwarded-For: 203.0.113.7` counts as coming from there; Jellyfin still listens on
 localhost only. And it logs the address of every request.
+
+`https://localhost:18443` leads to the same Jellyfin through `scripts/https_proxy.py`, a small reverse proxy with a
+certificate that `openssl` makes for each new lab. Only the lab's test browser trusts it; nothing is added to the
+system. To use it by hand, make it the plugin's public address. Your browser will warn about the certificate.
 
 The plugin also knows the group's ID, which SCIM needs. The seeded client has no SCIM connection: the tests make
 one, with a new token, and remove it. To try it by hand:

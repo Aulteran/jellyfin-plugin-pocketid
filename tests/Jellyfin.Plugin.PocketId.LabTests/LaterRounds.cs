@@ -60,7 +60,7 @@ public class AfterRestartTests(ITestOutputHelper output) : SignInTest(output)
 
 /// <summary>Runs while Jellyfin is below a base path.</summary>
 [Trait("Lab", "BasePath")]
-public class BasePathTests(ITestOutputHelper output) : SignInTest(output)
+public class BasePathTests(ITestOutputHelper output) : HttpsTest(output)
 {
     private const string BasePath = "/lab-base";
 
@@ -72,7 +72,7 @@ public class BasePathTests(ITestOutputHelper output) : SignInTest(output)
         try
         {
             var person = await CreatePersonAsync();
-            using var browser = await OpenBrowserAsync(person.Id, basePath: BasePath);
+            using var browser = await OpenBrowserAsync(person.Id, publicUrl: Lab.JellyfinUrl + BasePath);
             var (status, page) = await browser.GoAsync("?returnUrl=%2Fweb%2F%23%2Fhome");
             Assert.True(status == HttpStatusCode.OK, page);
             var (_, body) = await browser.CompleteAsync(page);
@@ -87,13 +87,11 @@ public class BasePathTests(ITestOutputHelper output) : SignInTest(output)
         }
     }
 
-    // Leaves the client secret out, so this also shows that the stored one is kept.
-    private async Task SetPublicUrlAsync(string url)
+    [Fact]
+    public async Task Signing_in_works_over_HTTPS_below_a_base_path()
     {
-        var settings = (await AdminAsync(HttpMethod.Get, "settings"))!.DeepClone().AsObject();
-        settings.Remove("hasClientSecret");
-        settings["publicUrl"] = url;
-        await AdminAsync(HttpMethod.Put, "settings", settings);
+        Lab.BasePath = BasePath;
+        await CheckHttpsAsync(BasePath);
     }
 }
 

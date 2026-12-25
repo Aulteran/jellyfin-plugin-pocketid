@@ -48,9 +48,9 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
         await Lab.PocketIdAsync(HttpMethod.Put, $"/admin/user-groups/{Lab.GroupId}/users", new { userIds = members });
     }
 
-    private protected async Task<JellyfinBrowser> OpenBrowserAsync(string personId, string? address = null, string basePath = "")
+    private protected async Task<JellyfinBrowser> OpenBrowserAsync(string personId, string? address = null, string? publicUrl = null)
     {
-        var browser = new JellyfinBrowser(Lab, address, basePath);
+        var browser = new JellyfinBrowser(Lab, address, publicUrl);
         await browser.PocketId.SignInAsync(personId);
         return browser;
     }
@@ -67,6 +67,15 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
 
     protected async Task<JsonNode?> AdminAsync(HttpMethod method, string path, object? body = null) =>
         await Lab.JellyfinAsync(method, "/PocketId/admin/" + path, body, await Lab.JellyfinAdminTokenAsync());
+
+    /// <summary>Changes the address people use. Leaves the client secret out, so this also shows that the stored one is kept.</summary>
+    protected async Task SetPublicUrlAsync(string url)
+    {
+        var settings = (await AdminAsync(HttpMethod.Get, "settings"))!.DeepClone().AsObject();
+        settings.Remove("hasClientSecret");
+        settings["publicUrl"] = url;
+        await AdminAsync(HttpMethod.Put, "settings", settings);
+    }
 
     /// <summary>Sends a request and returns only its status.</summary>
     protected async Task<HttpStatusCode> StatusAsync(HttpMethod method, string path, object? body, string? token)

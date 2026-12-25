@@ -31,6 +31,9 @@ public sealed class Lab : IDisposable
     /// <summary>Gets Jellyfin's address, without a trailing slash.</summary>
     public string JellyfinUrl { get; }
 
+    /// <summary>Gets the address of the proxy that puts HTTPS in front of Jellyfin, without a trailing slash.</summary>
+    public string HttpsUrl => Localhost(_credentials["httpsUrl"]!.GetValue<string>());
+
     /// <summary>Gets or sets the path that Jellyfin's API is below, for the round with a base path.</summary>
     public string BasePath { get; set; } = string.Empty;
 

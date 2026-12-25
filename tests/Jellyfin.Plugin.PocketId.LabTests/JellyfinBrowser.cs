@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -21,13 +22,22 @@ internal sealed partial class JellyfinBrowser : IDisposable
 
     /// <param name="lab">The lab.</param>
     /// <param name="address">Where the browser seems to be, or null for this computer.</param>
-    /// <param name="basePath">Jellyfin's base path.</param>
-    public JellyfinBrowser(Lab lab, string? address = null, string basePath = "")
+    /// <param name="publicUrl">The address people use, or null for the lab's plain one.</param>
+    public JellyfinBrowser(Lab lab, string? address = null, string? publicUrl = null)
     {
         _lab = lab;
-        _publicUrl = lab.JellyfinUrl + basePath;
+        _publicUrl = publicUrl ?? lab.JellyfinUrl;
         PocketId = new PocketIdBrowser(lab);
-        _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, CookieContainer = _cookies });
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, CookieContainer = _cookies };
+        if (_publicUrl.StartsWith("https:", StringComparison.Ordinal))
+        {
+            // Trusts the lab's own certificate and no other, in this browser only.
+            var expected = X509CertificateLoader.LoadCertificateFromFile(Path.Combine(lab.Data, "run", "https.crt")).Thumbprint;
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                certificate is X509Certificate2 shown && shown.Thumbprint == expected;
+        }
+
+        _http = new HttpClient(handler);
         if (address is not null)
         {
             _http.DefaultRequestHeaders.Add("X-Forwarded-For", address);
@@ -36,7 +46,12 @@ internal sealed partial class JellyfinBrowser : IDisposable
 
     public PocketIdBrowser PocketId { get; }
 
+    /// <summary>Gets every cookie as the server sent it, with its attributes.</summary>
+    public List<string> SetCookies { get; } = [];
+
     public string DeviceId { get; } = Guid.NewGuid().ToString("N");
+
+    private string Origin => new Uri(_publicUrl).GetLeftPart(UriPartial.Authority);
 
     private static string SecretsFile(Lab lab) => Path.Combine(lab.Data, "run", "secrets-seen.json");
 
@@ -62,7 +77,7 @@ internal sealed partial class JellyfinBrowser : IDisposable
     {
         using var start = await _http.GetAsync(new Uri($"{_publicUrl}/PocketId/start{query}"));
         Assert.True(start.StatusCode == HttpStatusCode.Redirect, await start.Content.ReadAsStringAsync());
-        RememberCookies();
+        RememberCookies(start);
         var authorize = start.Headers.Location!;
         var callback = await PocketId.AuthorizeAsync(authorize.AbsoluteUri);
         Assert.StartsWith(_publicUrl + "/PocketId/callback?", callback.AbsoluteUri, StringComparison.Ordinal);
@@ -75,12 +90,12 @@ internal sealed partial class JellyfinBrowser : IDisposable
         }
 
         using var response = await _http.GetAsync(callback);
-        RememberCookies();
+        RememberCookies(response);
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
     /// <summary>Sends the ticket on a page, as its script does.</summary>
-    public async Task<(HttpStatusCode Status, JsonNode Body)> CompleteAsync(string page)
+    public async Task<(HttpStatusCode Status, JsonNode Body)> CompleteAsync(string page, string? origin = null)
     {
         var ticket = TicketPattern().Match(page).Groups[1].Value;
         Remember(ticket);
@@ -88,9 +103,15 @@ internal sealed partial class JellyfinBrowser : IDisposable
         {
             Content = JsonContent.Create(new { ticket, deviceId = DeviceId, deviceName = "Firefox" }),
         };
-        request.Headers.Add("Origin", _lab.JellyfinUrl);
+        request.Headers.Add("Origin", origin ?? Origin);
         using var response = await _http.SendAsync(request);
-        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        var content = await response.Content.ReadAsStringAsync();
+        if (response.Content.Headers.ContentType?.MediaType != "application/json")
+        {
+            return (response.StatusCode, JsonValue.Create(content));
+        }
+
+        var body = JsonNode.Parse(content)!;
         Remember(body["accessToken"]?.GetValue<string>());
         return (response.StatusCode, body);
     }
@@ -110,17 +131,18 @@ internal sealed partial class JellyfinBrowser : IDisposable
     {
         Remember(token);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{_publicUrl}/PocketId/link") { Content = JsonContent.Create(new { }) };
-        request.Headers.Add("Origin", _lab.JellyfinUrl);
+        request.Headers.Add("Origin", Origin);
         request.Headers.TryAddWithoutValidation("Authorization", $"MediaBrowser Token=\"{token}\"");
         using var response = await _http.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, body);
-        RememberCookies();
+        RememberCookies(response);
         return JsonNode.Parse(body)!["startUrl"]!.GetValue<string>();
     }
 
-    private void RememberCookies()
+    private void RememberCookies(HttpResponseMessage response)
     {
+        SetCookies.AddRange(response.Headers.TryGetValues("Set-Cookie", out var values) ? values : []);
         foreach (Cookie cookie in _cookies.GetAllCookies())
         {
             Remember(cookie.Value);

@@ -26,9 +26,9 @@ without a filter. `verify` runs the rounds in this order:
 
 | `Lab=` | When |
 |---|---|
-| `Plugin` | The plugin is loaded and set up |
+| `Plugin` | The plugin is loaded and set up. One test signs in over HTTPS |
 | `AfterRestart` | Jellyfin was restarted. Needs the session that `Plugin` left |
-| `BasePath` | Jellyfin is below `/lab-base` |
+| `BasePath` | Jellyfin is below `/lab-base`, over HTTP and HTTPS |
 | `Probe` | The probe plugin is loaded too |
 | `ProbeRemoved` | After `unload-probe` |
 | `Scim` | Pocket ID syncs to the plugin |

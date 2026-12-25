@@ -5,7 +5,7 @@
     python3 scripts/lab.py all              # build, reset, start, seed, load the plugin, check health
     python3 scripts/lab.py --jellyfin 12.0,12.4 verify      # every test, on both versions at once
 
-See docs/LAB.md. Needs Python 3.9 or later and `lsof`; uses only the standard library.
+See docs/LAB.md. Needs Python 3.9 or later, `lsof` and `openssl`; uses only the standard library.
 """
 
 import argparse
@@ -43,6 +43,7 @@ PROBE_GUID = "57ef9b76-80a5-486b-85da-e410c4c489c7"
 JELLYFIN_PORT = int(os.environ.get("POCKETID_LAB_JELLYFIN_PORT", "18096"))
 POCKETID_PORT = int(os.environ.get("POCKETID_LAB_POCKETID_PORT", "18411"))
 CLUSTER_PORT = int(os.environ.get("POCKETID_LAB_CLUSTER_PORT", "18414"))
+HTTPS_PORT = int(os.environ.get("POCKETID_LAB_HTTPS_PORT", "18443"))
 PORT_STEP = 1000
 MAX_INSTANCES = 4
 
@@ -64,6 +65,9 @@ DOWNLOADS = {
     "jellyfin-ffmpeg_7.1.4-3_portable_macarm64-gpl.tar.xz": (
         "sha256", "99d689816a41075574928a0b3059101fd454fc58f465c99105a73b5c415ac86d", "recorded"),
 }
+
+
+SERVERS = ("pocket-id", "jellyfin", "https-proxy")
 
 
 class LabError(Exception):
@@ -96,7 +100,9 @@ class Lab:
         self.jellyfin_port = JELLYFIN_PORT + offset
         self.pocketid_port = POCKETID_PORT + offset
         self.cluster_port = CLUSTER_PORT + offset
+        self.https_port = HTTPS_PORT + offset
         self.jellyfin_url = f"http://localhost:{self.jellyfin_port}"
+        self.https_url = f"https://localhost:{self.https_port}"
         self.pocketid_url = f"http://localhost:{self.pocketid_port}"
         self.data_name = "data" if instance == 1 else f"data-{instance}"
         self.data = self.root / self.data_name
@@ -144,7 +150,7 @@ def reset(lab):
         raise LabError("Refusing to reset: the data folder is not directly inside the lab folder.")
     if not (lab.data / MARKER).is_file():
         raise LabError(f"Refusing to reset: {lab.data} was not created by this script.")
-    running = [name for name in ("jellyfin", "pocket-id") if running_pid(lab, name)]
+    running = [name for name in SERVERS if running_pid(lab, name)]
     if running:
         raise LabError(f"Refusing to reset while running: {', '.join(running)}. Run `stop` first.")
     # rmtree removes symbolic links inside the folder without following them.
@@ -205,10 +211,11 @@ def server_environment(home, extra):
     return environment
 
 
-def start_process(lab, name, command, port, environment, cwd):
+def start_process(lab, name, command, port, environment, cwd, sign=None):
+    """Start a server. `sign` is a part of its command that shows that it runs, by default its program."""
     if running_pid(lab, name):
         say(f"{name} is already running.")
-        return
+        return None
     if not port_is_free(port):
         raise LabError(f"Port {port} is in use by something else, so {name} was not started.")
     if not Path(command[0]).is_file():
@@ -221,15 +228,19 @@ def start_process(lab, name, command, port, environment, cwd):
     # The identity is stable only once the new program has replaced the forked Python process.
     for _ in range(50):
         identity = process_identity(process.pid)
-        if identity and str(command[0]) in identity:
+        if identity and (sign or str(command[0])) in identity:
             break
         time.sleep(0.05)
     else:
         process.kill()
         raise LabError(f"{name} stopped at once. See {lab.data / 'run' / (name + '.log')}")
-    record_path(lab, name).write_text(
-        json.dumps({"pid": process.pid, "identity": identity}), encoding="utf-8")
+    record_process(lab, name, process.pid, identity)
     say(f"Started {name} (process {process.pid}).")
+    return process.pid
+
+
+def record_process(lab, name, pid, identity):
+    record_path(lab, name).write_text(json.dumps({"pid": pid, "identity": identity}), encoding="utf-8")
 
 
 def stop_process(lab, name):
@@ -447,10 +458,34 @@ def start_jellyfin(lab):
     lab.save_credentials(credentials)
 
 
+def start_https(lab):
+    """Put HTTPS in front of Jellyfin, with a certificate that nothing but the lab's test browser trusts."""
+    certificate, key = lab.data / "run" / "https.crt", lab.data / "run" / "https.key"
+    if not certificate.is_file():
+        made = subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365", "-subj", "/CN=localhost",
+             "-addext", "subjectAltName=DNS:localhost", "-keyout", str(key), "-out", str(certificate)],
+            capture_output=True, text=True, check=False)
+        if made.returncode != 0:
+            raise LabError(f"openssl could not make a certificate: {made.stderr[-300:]}")
+        key.chmod(0o600)
+    script = REPO / "scripts" / "https_proxy.py"
+    pid = start_process(
+        lab, "https-proxy", [sys.executable, script, "--port", lab.https_port, "--target", lab.jellyfin_port,
+                             "--certificate", certificate, "--key", key],
+        lab.https_port, server_environment(lab.data / "run" / "home", {}), lab.data / "run", sign=str(script))
+    if pid:
+        wait_until("the HTTPS proxy", lambda: not port_is_free(lab.https_port), 20)
+        # Some Pythons replace themselves with another program once more while they start.
+        record_process(lab, "https-proxy", pid, process_identity(pid))
+    assert_loopback_only(lab, "https-proxy")
+
+
 def start(lab):
     lab.prepare_data()
     start_pocketid(lab)
     start_jellyfin(lab)
+    start_https(lab)
 
 
 def restart_jellyfin(lab, base_path=None):
@@ -469,8 +504,8 @@ def restart_jellyfin(lab, base_path=None):
 
 def stop(lab):
     if (lab.data / "run").is_dir():
-        stop_process(lab, "jellyfin")
-        stop_process(lab, "pocket-id")
+        for name in reversed(SERVERS):
+            stop_process(lab, name)
 
 
 # --------------------------------------------------------------------------------------- seeding
@@ -582,7 +617,7 @@ def seed_pocketid(lab):
         "userIds": [users["alice"], users["bob"]]})
     client = pocketid_api(lab, "POST", "/admin/clients", {
         "name": "Jellyfin lab", "callbackURLs": [
-            f"{lab.jellyfin_url}/PocketId/callback", f"{lab.jellyfin_url}{BASE_PATH}/PocketId/callback"],
+            f"{url}{path}/PocketId/callback" for url in (lab.jellyfin_url, lab.https_url) for path in ("", BASE_PATH)],
         "backchannelLogoutURL": f"{lab.jellyfin_url}/PocketId/backchannel-logout",
         "isPublic": False, "pkceEnabled": True, "skipConsent": True, "isGroupRestricted": True})
     pocketid_api(lab, "PUT", f"/admin/clients/{client['id']}/allowed-user-groups", {
@@ -590,6 +625,7 @@ def seed_pocketid(lab):
     # Pocket ID may already return a first secret when it creates the client.
     secret = client.get("createdSecret") or pocketid_api(
         lab, "POST", f"/admin/clients/{client['id']}/secrets", {})
+    credentials["httpsUrl"] = lab.https_url
     credentials["pocketId"].update({
         "users": users, "groupId": group,
         "client": {"id": client["id"], "secret": secret["secret"]}})
@@ -731,7 +767,7 @@ def unload_probe(lab):
 
 def health(lab):
     """Check the servers and that Jellyfin really accepted the plugin, not only that it is up."""
-    for name in ("pocket-id", "jellyfin"):
+    for name in SERVERS:
         if not running_pid(lab, name):
             raise LabError(f"{name} is not running.")
         assert_loopback_only(lab, name)
@@ -778,7 +814,7 @@ def check_tools(lab):
 
 
 def status(lab):
-    for name in ("pocket-id", "jellyfin"):
+    for name in SERVERS:
         pid = running_pid(lab, name)
         say(f"{name}: {'running, process ' + str(pid) if pid else 'stopped'}")
 
