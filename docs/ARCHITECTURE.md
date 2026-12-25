@@ -28,6 +28,7 @@ parts must respect.
 | `Admin/` | The admin page, its endpoints, warnings, connection test and login button | Built |
 | `Scim/` | Takes in people and groups from Pocket ID | Built |
 | `SignOut/` | Ends Jellyfin sessions when Pocket ID says so | Built |
+| `Pictures/` | Copies profile pictures after sign-ins | Built |
 | `Passwords/` | An authentication provider that always refuses. `Accounts/` gives it to accounts | Built |
 
 One value joins them: `sub` in ID tokens, `externalId` in SCIM and `sub` in logout tokens are all the
@@ -48,7 +49,7 @@ plain text, because Jellyfin has no protected storage for plugins.
   It never starts empty. To repair it, stop Jellyfin, look at both files, and copy the backup over the
   file, or move both away to start again without links.
 - A new field needs a default, or a new `SchemaVersion` with a conversion. Unknown fields are damage.
-  Version 2 added SCIM and version 3 the password setting. An older file is converted when it is read; an
+  Version 2 added SCIM, version 3 the password setting and version 4 the pictures. An older file is converted when it is read; an
   older plugin refuses a newer file.
 - Settings are not in Jellyfin's plugin configuration. Its generic endpoint
   `/Plugins/{id}/Configuration` returns the whole configuration to administrators and accepts changes without checking
@@ -269,6 +270,43 @@ administrator. When an administrator clicks "Add the button", `LoginButton` puts
 For each session the state holds the Pocket ID session (`sid`), the Jellyfin user and device, and the
 SHA-256 hash of the access token. Device IDs are not enough: a browser keeps its ID for later
 sessions. Records of ended sessions are removed at start and at each sign-in.
+
+### Pictures
+
+At each sign-in with Pocket ID, `PictureCopier` copies the person's picture to the Jellyfin account.
+
+**It never holds a sign-in up.** The sign-in only puts a note in a queue. One background worker takes them one by one. 50 can wait; more
+are left out until their next sign-in. Everything that goes wrong ends in one log line (61) with a fixed word or the type of
+the exception. The worker stops with Jellyfin, in the middle of a download too.
+
+**It asks Pocket ID and nothing else.** The `picture` claim is used only if it is exactly
+`<issuer>/api/users/<sub>/profile-picture.png` and `sub` is a GUID. That is what Pocket ID 3.4.0 always sends. The
+request goes to an address made from the two checked values. It has no cookie, no token and no login, and redirects are not followed.
+The whole download has 10 seconds and 2 MiB, counted while reading. The header must say PNG, JPEG or WebP, and so must the first bytes, which
+also decide the file extension. SVG is not allowed. The size in pixels is not checked: Pocket ID scales every person's picture to
+300 by 300, but not the default picture that its administrator can set.
+
+**What counts as the plugin's picture** is the file name: `pocketid-<user ID>-<hash>.png` in Jellyfin's folder
+`config/users`. A picture uploaded in Jellyfin is always called `profile`. So this is right also after a crash and when
+the plugin's data was lost.
+
+| The account has | What happens |
+|---|---|
+| no picture, and never had one from the plugin | It gets the one from Pocket ID |
+| the plugin's picture, and Pocket ID has another | It is replaced, and the old file deleted |
+| the plugin's picture, and Pocket ID has the same | Nothing |
+| a picture that somebody set in Jellyfin, also in place of the plugin's | It stays. A file of the plugin's that is left is deleted |
+| no picture, because somebody deleted the plugin's | It stays without, until Pocket ID has another picture. For this the state holds the hash of the last one |
+
+- Pocket ID gives everybody a picture. Without an own one it is the initials, or the administrator's default. Neither the claim nor
+  the answer says which, so these are copied too.
+- Pocket ID sends no `ETag` or date, so the picture is downloaded at every sign-in and its hash compared. That is a few
+  kilobytes. `?skipCache=1` keeps a proxy from answering with a picture that is up to 15 minutes old.
+- The picture is set with one `UpdateUserAsync`, then looked at again after two seconds, and up to four times: Jellyfin saves the time of a person's
+  first request together with the whole user as it was when the request began, which can undo the change. The old file is deleted only after that.
+- Unlinking leaves the picture and forgets the hash. So does deleting the plugin. When an administrator deletes an account, Jellyfin
+  leaves the files of its pictures, and so does the plugin.
+- Jellyfin shows a user's picture to anybody who knows the user's ID, without a login, as Pocket ID does.
 
 ## SCIM
 

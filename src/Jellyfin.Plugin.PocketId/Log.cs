@@ -101,4 +101,10 @@ internal static partial class Log
 
     [LoggerMessage(52, LogLevel.Warning, "A change of the recovery administrator was stopped: while passwords are refused, only they can use one")]
     public static partial void RecoveryAdminProtected(ILogger logger);
+
+    [LoggerMessage(60, LogLevel.Information, "Jellyfin user {UserId} got the picture from Pocket ID")]
+    public static partial void PictureSet(ILogger logger, Guid userId);
+
+    [LoggerMessage(61, LogLevel.Warning, "The Pocket ID picture of Jellyfin user {UserId} was not used: {Reason}. The next sign-in tries again")]
+    public static partial void PictureSkipped(ILogger logger, Guid userId, string reason);
 }

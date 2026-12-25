@@ -73,11 +73,15 @@ and for every new Jellyfin version:
 1. Run `lab.py all` and open Dashboard, Pocket ID, as `lab-recovery`. Look at it in 375x812 and on a wide screen, in a dark and a light theme.
    Nothing may be cut off or scroll sideways.
 2. Create the SCIM token, type something as the client secret, go to another page and back. Both must be gone.
-3. Open a confirmation. Escape must close it without doing anything.
+3. Open a confirmation with the keyboard only. A frame must show where the focus is. Escape must close it without doing anything, and the
+   focus must be back on the button.
 4. In Pocket ID, give the client a second group whose friendly name is `<img src=x onerror=alert(1)>`, and sync. The page must show it as text.
 5. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
 6. Follow [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, `load-plugin`, not `all`), with a new
    group and client made in Pocket ID's pages. The names of the buttons there change with Pocket ID's versions.
+
+To see a picture in Jellyfin's own pages: sign in with Pocket ID, change the picture in Pocket ID, sign in again and look at the user menu.
+The lab tests check this through Jellyfin's API.
 
 ## Helpers
 
@@ -90,7 +94,7 @@ These are in `tests/Jellyfin.Plugin.PocketId.Testing`.
 - **`FakeOidcIssuer`** is a small issuer on a random localhost port. Real Pocket ID never sends bad
   tokens; this does. Set `IdTokenFlaw` before a sign-in, or call `CreateIdToken` and
   `CreateLogoutToken` with a `TokenFlaw`, which lists everything that can be wrong. `Groups`,
-  `Username`, `SessionId` and `Algorithm` set claims and the signing algorithm. `RotateKey` replaces the key.
+  `Username`, `SessionId`, `Picture` and `Algorithm` set claims and the signing algorithm. `PictureAnswer` answers every address that is not for signing in. `RotateKey` replaces the key.
 - **`JwksIdentityTokenValidator`** joins OidcClient to the validation library for tests. It is not the
   plugin's validator.
 

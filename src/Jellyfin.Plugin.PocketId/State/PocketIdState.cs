@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.PocketId.State;
 public sealed record PocketIdState
 {
     /// <summary>The only file format this version reads and writes.</summary>
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     /// <summary>Gets the state before anything has been set up.</summary>
     public static PocketIdState Empty { get; } = new()
@@ -19,6 +19,7 @@ public sealed record PocketIdState
         Sessions = [],
         Scim = ScimState.Empty,
         Passwords = PasswordState.Empty,
+        Pictures = [],
     };
 
     /// <summary>Gets the file format.</summary>
@@ -45,6 +46,9 @@ public sealed record PocketIdState
     /// <summary>Gets who may use a Jellyfin password.</summary>
     public required PasswordState Passwords { get; init; }
 
+    /// <summary>Gets the pictures that the plugin gave to accounts.</summary>
+    public required ImmutableArray<PluginPicture> Pictures { get; init; }
+
     /// <summary>Finds the link of a person.</summary>
     /// <param name="person">The person.</param>
     /// <returns>The link, or null.</returns>
@@ -61,14 +65,21 @@ public sealed record PocketIdState
     public PocketIdState WithLink(AccountLink link) =>
         this with { Links = Links.RemoveAll(l => l.Person == link.Person).Add(link) };
 
-    /// <summary>Removes a person's link and the record of the sessions that depend on it.</summary>
+    /// <summary>Removes a person's link and the records that depend on it.</summary>
     /// <param name="person">The person.</param>
     /// <returns>The new state.</returns>
     public PocketIdState WithoutLink(PersonKey person) => this with
     {
         Links = Links.RemoveAll(l => l.Person == person),
         Sessions = Sessions.RemoveAll(s => s.Person == person),
+        Pictures = Pictures.RemoveAll(p => p.UserId == LinkOf(person)?.UserId),
     };
+
+    /// <summary>Records the picture that an account got.</summary>
+    /// <param name="picture">The record.</param>
+    /// <returns>The new state.</returns>
+    public PocketIdState WithPicture(PluginPicture picture) =>
+        this with { Pictures = Pictures.RemoveAll(p => p.UserId == picture.UserId).Add(picture) };
 
     /// <summary>Adds or replaces a person's unfinished account.</summary>
     /// <param name="setup">The unfinished account.</param>
@@ -190,6 +201,11 @@ public sealed record PocketIdState
         if (Passwords.Refused.DistinctBy(r => r.UserId).Count() != Passwords.Refused.Length)
         {
             return "an account's password is refused twice";
+        }
+
+        if (Pictures.DistinctBy(p => p.UserId).Count() != Pictures.Length)
+        {
+            return "an account has two pictures";
         }
 
         if (Settings?.RecoveryAdminId is not { } recovery)

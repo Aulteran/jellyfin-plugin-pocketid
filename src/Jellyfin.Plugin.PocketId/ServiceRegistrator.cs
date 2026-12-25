@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.PocketId.Accounts;
 using Jellyfin.Plugin.PocketId.Admin;
 using Jellyfin.Plugin.PocketId.Passwords;
+using Jellyfin.Plugin.PocketId.Pictures;
 using Jellyfin.Plugin.PocketId.Scim;
 using Jellyfin.Plugin.PocketId.SignIn;
 using Jellyfin.Plugin.PocketId.SignOut;
@@ -47,6 +48,9 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<LoginButton>();
         services.AddSingleton<ConnectionTest>();
         services.AddSingleton<AdminWarnings>();
+        services.AddSingleton<PictureDownload>();
+        services.AddSingleton<PictureCopier>();
+        services.AddHostedService(provider => provider.GetRequiredService<PictureCopier>());
         services.AddHostedService<StartupRecovery>();
         services.Configure<MvcOptions>(options => options.Filters.Add(new UserEditFilter()));
     }

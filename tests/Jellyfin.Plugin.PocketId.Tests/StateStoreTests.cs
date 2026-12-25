@@ -78,6 +78,7 @@ public sealed class StateStoreTests : IDisposable
                 Selected = [user, Guid.NewGuid()],
                 Refused = [new RefusedAccount { UserId = user, PreviousProviderId = "provider", HadNoPassword = true }],
             },
+            Pictures = [new PluginPicture(user, "picture-hash")],
         };
         _folder.OpenStore().Update(_ => state);
 
@@ -99,6 +100,39 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal(state.Passwords.Mode, loaded.Passwords.Mode);
         Assert.Equal(state.Passwords.Selected.AsEnumerable(), loaded.Passwords.Selected);
         Assert.Equal(state.Passwords.Refused.AsEnumerable(), loaded.Passwords.Refused);
+        Assert.Equal(state.Pictures.AsEnumerable(), loaded.Pictures);
+    }
+
+    /// <summary>The file as version 3 wrote it, the last one before pictures.</summary>
+    [Fact]
+    public void The_file_of_version_3_is_taken_over_and_keeps_its_password_setting()
+    {
+        const string Old = """
+            {"SchemaVersion":3,
+             "Settings":{"PublicUrl":"https://example.com","IssuerUrl":"https://id.example.com","ClientId":"client",
+               "ClientSecret":"secret","GroupName":"family","RecoveryAdminId":"11111111-1111-1111-1111-111111111111","ScimGroupId":"group-1"},
+             "Links":[{"Person":{"Issuer":"https://id.example.com","Subject":"person-1"},"UserId":"22222222-2222-2222-2222-222222222222",
+               "Username":"alice","LinkedAt":"2026-01-02T03:04:05+00:00","CreatedByPlugin":true,"Access":"Granted",
+               "DisabledByPlugin":false,"AccessChangedAt":"2026-01-02T03:04:05+00:00",
+               "DisabledVersion":null,"Closing":false,"AdminKeptSince":null}],
+             "Setups":[],"Waiting":[],"Sessions":[],
+             "Scim":{"TokenHash":"hash","TokenCreatedAt":"2026-01-02T03:04:05+00:00","Users":[],"Groups":[],
+               "LastContactAt":null,"LastFailure":null},
+             "Passwords":{"Mode":"RefuseEveryone","Selected":[],
+               "Refused":[{"UserId":"22222222-2222-2222-2222-222222222222","PreviousProviderId":"provider","HadNoPassword":true}]}}
+            """;
+        File.WriteAllText(_folder.StateFile, Old);
+        var store = _folder.OpenStore();
+        Assert.Equal(StoreCondition.Ready, store.Condition);
+        Assert.Empty(store.Current.Pictures);
+        Assert.Equal(PasswordMode.RefuseEveryone, store.Current.Passwords.Mode);
+        var refused = Assert.Single(store.Current.Passwords.Refused);
+        Assert.Equal(("provider", true), (refused.PreviousProviderId, refused.HadNoPassword));
+        Assert.Equal(("alice", "hash"), (Assert.Single(store.Current.Links).Username, store.Current.Scim.TokenHash));
+
+        store.Update(s => s);
+        Assert.Equal(Old, File.ReadAllText(_folder.StateFile + ".bak"));
+        Assert.Equal(PasswordMode.RefuseEveryone, _folder.OpenStore().Current.Passwords.Mode);
     }
 
     /// <summary>The file as version 2 wrote it, the last one before passwords could be refused.</summary>
@@ -124,6 +158,7 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal(StoreCondition.Ready, store.Condition);
         Assert.Equal(PasswordMode.Allow, store.Current.Passwords.Mode);
         Assert.Empty(store.Current.Passwords.Refused);
+        Assert.Empty(store.Current.Pictures);
         var link = Assert.Single(store.Current.Links);
         Assert.Equal((AccessState.Removed, true, 7u, true), (link.Access, link.DisabledByPlugin, link.DisabledVersion!.Value, link.Closing));
         Assert.Equal(("hash", "alice", "Family"), (store.Current.Scim.TokenHash, store.Current.Scim.Users[0].Username, store.Current.Scim.Groups[0].DisplayName));
@@ -160,6 +195,7 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal("bob", Assert.Single(store.Current.Waiting).Username);
         Assert.Equal("sid", Assert.Single(store.Current.Sessions).PocketIdSessionId);
         Assert.Null(store.Current.Scim.TokenHash);
+        Assert.Empty(store.Current.Pictures);
 
         store.Update(s => s);
         Assert.Equal(Old, File.ReadAllText(_folder.StateFile + ".bak"));
@@ -185,7 +221,10 @@ public sealed class StateStoreTests : IDisposable
     [InlineData("""{"SchemaVersion":3,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]}}""", StoreCondition.Damaged)]
     [InlineData("""{"SchemaVersion":3,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"Allow","Selected":[],"Refused":null}}""", StoreCondition.Damaged)]
     [InlineData("""{"SchemaVersion":3,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"RefuseEveryone","Selected":[],"Refused":[]}}""", StoreCondition.Damaged)]
-    [InlineData("""{"SchemaVersion":4,"SomethingNew":true}""", StoreCondition.NewerVersion)]
+    [InlineData("""{"SchemaVersion":4,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"Allow","Selected":[],"Refused":[]}}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":4,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"Allow","Selected":[],"Refused":[]},"Pictures":null}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":4,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"Allow","Selected":[],"Refused":[]},"Pictures":[{"UserId":"22222222-2222-2222-2222-222222222222","Hash":"a"},{"UserId":"22222222-2222-2222-2222-222222222222","Hash":"a"}]}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":5,"SomethingNew":true}""", StoreCondition.NewerVersion)]
     public void A_file_that_cannot_be_trusted_stops_everything_and_stays_as_it_is(string content, StoreCondition condition)
     {
         File.WriteAllText(_folder.StateFile, content);

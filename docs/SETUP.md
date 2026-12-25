@@ -149,8 +149,12 @@ This signs nobody out. Sessions that are open stay open.
 | take somebody out of the group, disable or delete them | They are signed out, usually within seconds. The account is disabled at the next sync |
 | put them back | The same account is enabled again |
 | rename somebody | The Jellyfin username stays |
+| change somebody's picture | It appears after their next sign-in with Pocket ID |
 
 The next sync is five minutes after your last change in Pocket ID, or at once if you click **Sync now**.
+
+Pocket ID has a picture for everybody: people who have not chosen one get their initials. A picture that somebody
+sets in Jellyfin stays, and one that they delete there stays away until they change it in Pocket ID.
 
 Three limits you should know:
 

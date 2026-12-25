@@ -20,6 +20,8 @@ Afterwards:
 
 - All accounts stay, with everything in them. Accounts that were disabled stay disabled.
 - Whoever is signed in stays signed in.
+- Pictures that came from Pocket ID stay. They are in Jellyfin's folder `config/users`, with names that begin with
+  `pocketid-`. Delete one on the person's profile page in Jellyfin, not in the folder.
 - **Pocket ID no longer has a say.** Somebody who leaves the group keeps their Jellyfin account. From now on,
   disable accounts by hand.
 

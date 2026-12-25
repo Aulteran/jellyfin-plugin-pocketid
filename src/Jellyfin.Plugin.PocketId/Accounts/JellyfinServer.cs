@@ -139,6 +139,21 @@ public sealed class JellyfinServer(
     public Task EndAllSessionsAsync(Guid userId) => sessions.RevokeUserTokens(userId, string.Empty);
 
     /// <inheritdoc />
+    public string PictureFolder => configuration.ApplicationPaths.UserConfigurationDirectoryPath;
+
+    /// <inheritdoc />
+    public string? GetPicture(Guid userId) => users.GetUserById(userId)?.ProfileImage?.Path;
+
+    /// <inheritdoc />
+    public Task SetPictureAsync(Guid userId, string path)
+    {
+        // As ImageController.PostUserImage in Jellyfin 12.0, but without a moment in which there is no picture.
+        var user = Require(userId);
+        user.ProfileImage = new ImageInfo(path);
+        return users.UpdateUserAsync(user);
+    }
+
+    /// <inheritdoc />
     public Version GetVersion() => host.ApplicationVersion;
 
     /// <inheritdoc />

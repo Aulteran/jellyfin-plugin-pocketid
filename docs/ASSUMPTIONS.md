@@ -138,6 +138,23 @@ Seen in Phase 3, with the plugin itself as the receiver:
 `POST /Backup/Create` with everything selected, on 12.4: nothing from the plugin's data folder was in the file. So the
 [recovery guide](RECOVERY.md#back-up) says to copy the folder separately.
 
+## Profile pictures
+
+Pocket ID 3.4.0, shown by the lab tests in `PictureTests.cs` and with `curl`:
+
+- The ID token's `picture` is `<issuer>/api/users/<sub>/profile-picture.png`, the same with and without an own picture.
+- Anybody can read that address. It answers with `image/png`, 300 by 300 pixels, 3 to 5 KB for initials, and `Cache-Control: public,
+  max-age=900`; with `?skipCache=1` it is `no-store`. There is no `ETag` and no `Last-Modified`. An unknown user is a 404.
+- Two people with the same initials get the same file.
+- Read in the source: an own picture is always made into a PNG of 300 by 300. The default picture that an administrator
+  can set for everybody is served as it was uploaded, with the type `image/png` whatever it is.
+
+Jellyfin 12.0 and 12.4, read in the source and used by the same tests:
+
+- A picture is a file in `config/users/<username>/profile.<type>`, and its path in the database. Replacing one leaves the old
+  file if the type is another. Deleting one (`DELETE /UserImage`) deletes the file at the path, whoever wrote it.
+- `IUserManager.UpdateUserAsync` saves a changed path with the rest of the user. The picture's tag comes from the path and the time.
+
 ## Jellyfin's row version of the "disabled" setting
 
 Saving a user's policy (`POST /Users/{id}/Policy`) raises the row version of every permission by one, also

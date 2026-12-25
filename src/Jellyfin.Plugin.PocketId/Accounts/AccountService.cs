@@ -22,6 +22,9 @@ public sealed record PocketIdIdentity(PersonKey Person, string? Username, string
     /// Left out, it counts as old.
     /// </summary>
     public DateTimeOffset StartedAt { get; init; }
+
+    /// <summary>Gets the <c>picture</c> claim, if it was sent. Not checked yet.</summary>
+    public string? Picture { get; init; }
 }
 
 /// <summary>Why the plugin did not do what was asked.</summary>

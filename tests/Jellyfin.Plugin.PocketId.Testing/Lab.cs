@@ -75,7 +75,7 @@ public sealed class Lab : IDisposable
     /// <summary>Calls Pocket ID's admin API and requires success.</summary>
     /// <param name="method">The HTTP method.</param>
     /// <param name="path">The path below <c>/api</c>.</param>
-    /// <param name="body">The JSON body, if any.</param>
+    /// <param name="body">The body, if any: an object to send as JSON, or finished content.</param>
     /// <returns>The JSON answer, or null when it is empty.</returns>
     public Task<JsonNode?> PocketIdAsync(HttpMethod method, string path, object? body = null) =>
         SendAsync(method, $"{PocketIdUrl}/api{path}", body, "X-API-Key", _credentials["pocketId"]!["apiKey"]!.GetValue<string>());
@@ -116,7 +116,7 @@ public sealed class Lab : IDisposable
     /// <summary>Calls Jellyfin's API and requires success.</summary>
     /// <param name="method">The HTTP method.</param>
     /// <param name="path">The path.</param>
-    /// <param name="body">The JSON body, if any.</param>
+    /// <param name="body">The body, if any: an object to send as JSON, or finished content.</param>
     /// <param name="token">The access token, if any.</param>
     /// <returns>The JSON answer, or null when it is empty.</returns>
     public Task<JsonNode?> JellyfinAsync(HttpMethod method, string path, object? body = null, string? token = null) =>
@@ -141,7 +141,7 @@ public sealed class Lab : IDisposable
         request.Headers.TryAddWithoutValidation(header, value);
         if (body is not null)
         {
-            request.Content = JsonContent.Create(body);
+            request.Content = body as HttpContent ?? JsonContent.Create(body);
         }
 
         using var response = await Http.SendAsync(request);

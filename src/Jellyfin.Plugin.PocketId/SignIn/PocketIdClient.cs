@@ -142,6 +142,7 @@ public sealed class PocketIdClient : IDisposable
         {
             AskedAt = askedAt,
             StartedAt = attempt.StartedAt,
+            Picture = Text(token, "picture"),
         };
     }
 

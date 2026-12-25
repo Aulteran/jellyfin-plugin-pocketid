@@ -3,7 +3,9 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Pictures;
 using Jellyfin.Plugin.PocketId.Scim;
+using Jellyfin.Plugin.PocketId.SignIn;
 using Jellyfin.Plugin.PocketId.State;
 using Jellyfin.Plugin.PocketId.Testing;
 using MediaBrowser.Common.Api;
@@ -43,6 +45,10 @@ internal sealed class PluginHost : IAsyncDisposable
 
     public AccountService Accounts => _app.Services.GetRequiredService<AccountService>();
 
+    public PocketIdClient PocketId => _app.Services.GetRequiredService<PocketIdClient>();
+
+    public PictureCopier Pictures => _app.Services.GetRequiredService<PictureCopier>();
+
     public static async Task<PluginHost> StartAsync(bool setUp = true, string? damagedState = null, Version? jellyfin = null)
     {
         var host = new PluginHost { Issuer = await FakeOidcIssuer.StartAsync() };
@@ -55,6 +61,7 @@ internal sealed class PluginHost : IAsyncDisposable
             await File.WriteAllTextAsync(host._folder.StateFile, damagedState);
         }
 
+        host.Jellyfin.PictureFolder = Path.Combine(Path.GetDirectoryName(host._folder.StateFile)!, "users");
         host.Store = host._folder.OpenStore();
         host.PublicUrl = await LocalPort.StartAsync(host.StartServerAsync);
         if (setUp)
@@ -63,6 +70,13 @@ internal sealed class PluginHost : IAsyncDisposable
         }
 
         return host;
+    }
+
+    private async Task StopServerAsync()
+    {
+        // Disposing alone does not wait for it, but Jellyfin does when it stops.
+        await Pictures.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        await _app.DisposeAsync();
     }
 
     private async Task StartServerAsync(string address)
@@ -107,7 +121,7 @@ internal sealed class PluginHost : IAsyncDisposable
     /// <summary>Stops the server and starts it again with what is in the file, as after a crash.</summary>
     public async Task RestartAsync()
     {
-        await _app.DisposeAsync();
+        await StopServerAsync();
         Store = _folder.OpenStore();
         await StartServerAsync(PublicUrl);
         await Accounts.RecoverAsync();
@@ -121,7 +135,7 @@ internal sealed class PluginHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _app.DisposeAsync();
+        await StopServerAsync();
         await Issuer.DisposeAsync();
         _folder.Dispose();
     }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using Jellyfin.Plugin.PocketId.Accounts;
 using Jellyfin.Plugin.PocketId.Passwords;
@@ -14,6 +15,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
     private readonly Dictionary<Guid, JellyfinUser> _users = [];
     private readonly Dictionary<Guid, uint> _versions = [];
     private readonly Dictionary<string, Guid> _tokens = [];
+    private readonly ConcurrentDictionary<Guid, string> _pictures = new();
 
     /// <summary>Gets or sets what runs before a change, named by the method. It may throw, as a crash would.</summary>
     public Action<string>? Before { get; set; }
@@ -120,6 +122,41 @@ internal sealed class FakeJellyfin : IJellyfinServer
         lock (_lock)
         {
             return _tokens.TryGetValue(token, out var id) ? id : null;
+        }
+    }
+
+    public string PictureFolder { get; set; } = string.Empty;
+
+    public string? GetPicture(Guid userId) => _pictures.GetValueOrDefault(userId);
+
+    public Task SetPictureAsync(Guid userId, string path) =>
+        ChangeAsync(nameof(SetPictureAsync), () => _pictures[userId] = path);
+
+    /// <summary>Uploads a picture as a person does in Jellyfin. The file of the old one stays.</summary>
+    public string UploadPicture(Guid userId, byte[] content)
+    {
+        var path = Path.Combine(PictureFolder, Find(userId)!.Name, "profile.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, content);
+        return _pictures[userId] = path;
+    }
+
+    /// <summary>Deletes a picture as a person does in Jellyfin.</summary>
+    public void DeletePicture(Guid userId)
+    {
+        if (_pictures.TryRemove(userId, out var path))
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Saves an old copy of the user, which knows another picture or none.</summary>
+    public void ForgetPicture(Guid userId, string? old)
+    {
+        _pictures.TryRemove(userId, out _);
+        if (old is not null)
+        {
+            _pictures[userId] = old;
         }
     }
 

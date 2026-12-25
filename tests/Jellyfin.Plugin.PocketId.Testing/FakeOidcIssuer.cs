@@ -51,6 +51,15 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
     /// <summary>Gets or sets the <c>sid</c> claim, or null to leave it out.</summary>
     public string? SessionId { get; set; }
 
+    /// <summary>Gets or sets the <c>picture</c> claim, or null to leave it out.</summary>
+    public string? Picture { get; set; }
+
+    /// <summary>Gets or sets the answer to a request for a picture. Without one it is 404.</summary>
+    public Func<HttpContext, Task>? PictureAnswer { get; set; }
+
+    /// <summary>Gets the addresses, with the query, of the requests that are not for signing in.</summary>
+    public ConcurrentQueue<string> OtherRequests { get; } = new();
+
     /// <summary>Gets or sets the error that the next sign-in returns instead of a code.</summary>
     public string? AuthorizeError { get; set; }
 
@@ -143,7 +152,7 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
     public string CreateIdToken(string? nonce = null, TokenFlaw flaw = TokenFlaw.None)
     {
         var claims = new Dictionary<string, object>();
-        foreach (var (name, value) in new[] { ("preferred_username", Username), ("groups", Groups), ("sid", (object?)SessionId) })
+        foreach (var (name, value) in new[] { ("preferred_username", Username), ("groups", Groups), ("sid", (object?)SessionId), ("picture", Picture) })
         {
             if (value is not null)
             {
@@ -318,6 +327,17 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
         });
         _app.MapGet("/authorize", Authorize);
         _app.MapPost("/token", ExchangeCodeAsync);
+        _app.MapFallback("{**path}", context =>
+        {
+            OtherRequests.Enqueue(context.Request.Path + context.Request.QueryString);
+            if (PictureAnswer is not null)
+            {
+                return PictureAnswer(context);
+            }
+
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
+        });
     }
 
     private IResult Discovery()

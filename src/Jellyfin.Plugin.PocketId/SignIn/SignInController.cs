@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Pictures;
 using Jellyfin.Plugin.PocketId.State;
 using MediaBrowser.Common.Extensions;
 using Microsoft.AspNetCore.Authorization;
@@ -15,6 +16,7 @@ namespace Jellyfin.Plugin.PocketId.SignIn;
 /// <param name="requests">The sign-ins under way.</param>
 /// <param name="pocketId">Pocket ID.</param>
 /// <param name="accounts">The accounts.</param>
+/// <param name="pictures">The pictures to copy.</param>
 /// <param name="logger">The logger.</param>
 [Route("PocketId")]
 [SecureResponse]
@@ -23,6 +25,7 @@ public sealed class SignInController(
     SignInRequests requests,
     PocketIdClient pocketId,
     AccountService accounts,
+    PictureCopier pictures,
     ILogger<SignInController> logger) : ControllerBase
 {
     /// <summary>Sends the browser to Pocket ID.</summary>
@@ -121,6 +124,7 @@ public sealed class SignInController(
         var device = new ClientDevice(body.DeviceId!, body.DeviceName!, HttpContext.GetNormalizedRemoteIP());
         var session = await accounts.StartSessionAsync(ticket.Identity, ticket.UserId, device).ConfigureAwait(false);
         Log.SignedIn(logger, ticket.UserId);
+        pictures.Add(ticket.Identity, ticket.UserId);
         return Ok(new CompleteResponse
         {
             ReturnUrl = ticket.ReturnUrl,

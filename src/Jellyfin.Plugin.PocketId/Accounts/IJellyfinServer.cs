@@ -137,6 +137,20 @@ public interface IJellyfinServer
     /// <returns>A task.</returns>
     Task EndAllSessionsAsync(Guid userId);
 
+    /// <summary>Gets the folder where Jellyfin keeps the pictures of its users.</summary>
+    string PictureFolder { get; }
+
+    /// <summary>Gets the file of a user's picture.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <returns>The path, or null if the user has no picture.</returns>
+    string? GetPicture(Guid userId);
+
+    /// <summary>Makes a file the user's picture. The file of the old one stays.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <param name="path">The path of the file.</param>
+    /// <returns>A task.</returns>
+    Task SetPictureAsync(Guid userId, string path);
+
     /// <summary>Gets the version of the running server.</summary>
     /// <returns>The version.</returns>
     Version GetVersion();
