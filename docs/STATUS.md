@@ -12,7 +12,7 @@ independently of whoever built it.
 | 5. Admin page, guides and profile pictures | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 615 unit tests passed, and 97 lab tests on each Jellyfin version. Admin page and login button also looked at in a browser on 12.4, at phone and desktop size |
 | 6. Independent security review | Done | 2026-12-25: a separate reviewer attacked the plugin, and its confirmed findings are fixed. `lab.py --jellyfin 12.0,12.4 verify` from clean labs: 20 script and 706 unit tests passed, and 105 lab tests on each Jellyfin version, now also over HTTPS and with a base path. The most important attacks were repeated on 12.4 after the fixes and fail |
 | 7. Packaging, automated builds, licences and update runbook | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 38 script and 706 unit tests passed, 105 lab tests on each Jellyfin version, and installing and updating the package on both. Jellyfin was updated from 12.0 to 12.4 and put back, see [the record](JELLYFIN-UPDATES.md#record) |
-| 8. Ask for the password when linking your own account, and end all sessions when a link is removed | In progress | |
+| 8. Ask for the password when linking your own account, and end all sessions when a link is removed | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 751 unit tests and 114 lab tests on each Jellyfin version passed, and installing and updating. Tried in a browser on 12.4, at phone and desktop width |
 | 9. README brought up to date | Planned | |
 
 Known limits: tested only on macOS with Apple silicon. No published checksum was found for the
