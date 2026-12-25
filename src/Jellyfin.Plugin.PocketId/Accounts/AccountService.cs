@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.RegularExpressions;
+using Jellyfin.Plugin.PocketId.Passwords;
 using Jellyfin.Plugin.PocketId.State;
 using Microsoft.Extensions.Logging;
 
@@ -62,6 +63,15 @@ public enum AccountProblem
 
     /// <summary>The link or access was removed while the person was signing in.</summary>
     AccessChanged,
+
+    /// <summary>The account has no password that Jellyfin could check, so its owner cannot link it.</summary>
+    PasswordNotUsable,
+
+    /// <summary>No password was sent.</summary>
+    PasswordNeeded,
+
+    /// <summary>The password is wrong.</summary>
+    WrongPassword,
 }
 
 /// <summary>The request was understood and refused.</summary>
@@ -84,6 +94,9 @@ public sealed partial class AccountService(
     StateStore store, IJellyfinServer server, TimeProvider time, ILogger<AccountService> logger) : IDisposable
 {
     private const string SetupPrefix = "pocketid-setup-";
+
+    /// <summary>How long Jellyfin may take to check a password. Less than <see cref="MarkLifetime"/> has to spare.</summary>
+    private static readonly TimeSpan PasswordTime = TimeSpan.FromMinutes(1);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -163,11 +176,29 @@ public sealed partial class AccountService(
         return session;
     });
 
-    /// <summary>Checks that a Jellyfin user may link their own account.</summary>
+    /// <summary>Checks that a Jellyfin user may link their own account, which takes a password that Jellyfin can check.</summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <returns>The user.</returns>
+    /// <exception cref="AccountProblemException">The user may not be linked, or only by an administrator.</exception>
+    public JellyfinUser RequireLinkableByOwner(Guid userId)
+    {
+        var user = RequireLinkable(userId);
+        var provider = user.PasswordProviderId;
+
+        // Jellyfin accepts an empty password for an account without one, and counts every try with a missing provider as a wrong
+        // password. Other providers keep their passwords elsewhere.
+        var isUsable = IsJellyfinProvider(provider) ? user.HasPassword
+            : provider != RefusingAuthenticationProvider.Id && server.HasPasswordProvider(provider);
+        return isUsable && !store.Current.RefusesPasswordOf(userId)
+            ? user
+            : throw new AccountProblemException(AccountProblem.PasswordNotUsable);
+    }
+
+    /// <summary>Checks that a Jellyfin user can be linked.</summary>
     /// <param name="userId">The Jellyfin user ID.</param>
     /// <returns>The user.</returns>
     /// <exception cref="AccountProblemException">The user may not be linked.</exception>
-    public JellyfinUser RequireLinkable(Guid userId)
+    private JellyfinUser RequireLinkable(Guid userId)
     {
         var state = store.Current;
         var user = server.Find(userId) ?? throw new AccountProblemException(AccountProblem.UserNotFound);
@@ -187,42 +218,88 @@ public sealed partial class AccountService(
     /// <param name="userId">The Jellyfin user ID.</param>
     /// <returns>A task.</returns>
     /// <exception cref="AccountProblemException">The two cannot be linked.</exception>
-    public Task LinkAsync(PersonKey person, Guid userId) => LockedAsync(() => Link(person, null, userId, null));
+    public Task LinkAsync(PersonKey person, Guid userId) => LockedAsync(() =>
+    {
+        Link(person, null, userId, AccessState.Unknown);
+        return Task.CompletedTask;
+    });
 
-    /// <summary>Links the account of someone who is signed in to it and has just signed in to Pocket ID too.</summary>
+    /// <summary>
+    /// Links the account of someone who is signed in to it, has just signed in to Pocket ID too and knows the account's password.
+    /// The session alone is not enough, because it can be stolen.
+    /// </summary>
     /// <param name="identity">The person.</param>
     /// <param name="userId">The Jellyfin user ID.</param>
     /// <param name="proof">The hash of the token of their Jellyfin session, which must still exist.</param>
+    /// <param name="password">The password of the Jellyfin account.</param>
+    /// <param name="device">The browser.</param>
     /// <returns>A task.</returns>
-    /// <exception cref="AccountProblemException">The two cannot be linked.</exception>
-    public Task LinkOwnAsync(PocketIdIdentity identity, Guid userId, string proof) => LockedAsync(() =>
+    /// <exception cref="AccountProblemException">The two cannot be linked, or the password is missing or wrong.</exception>
+    /// <exception cref="SignInRefusedException">Jellyfin does not let the user in.</exception>
+    public async Task LinkOwnAsync(PocketIdIdentity identity, Guid userId, string proof, string? password, ClientDevice device)
+    {
+        // As before every password that Jellyfin checks, see UserEditFilter.
+        await ApplyPasswordsAsync().ConfigureAwait(false);
+
+        // First everything else, so that nobody can try passwords here who could not link anyway.
+        await LockedAsync(() =>
+        {
+            RequireOwnLinkPossible(identity, userId, proof);
+            return Task.CompletedTask;
+        }).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new AccountProblemException(AccountProblem.PasswordNeeded);
+        }
+
+        // Not while everybody else waits: hashing takes time, and another plugin's provider may ask a server far away.
+        if (!await server.CheckPasswordAsync(userId, password, device).WaitAsync(PasswordTime, time).ConfigureAwait(false))
+        {
+            throw new AccountProblemException(AccountProblem.WrongPassword);
+        }
+
+        // So all of it is looked at again.
+        await LockedAsync(() =>
+        {
+            RequireOwnLinkPossible(identity, userId, proof);
+            Link(identity.Person, identity.Username, userId, AccessState.Granted);
+            return Task.CompletedTask;
+        }).ConfigureAwait(false);
+    }
+
+    private void RequireOwnLinkPossible(PocketIdIdentity identity, Guid userId, string proof)
     {
         RequireNotSignedOut(identity);
-        return Link(identity.Person, identity.Username, userId, proof);
-    });
-
-    private Task Link(PersonKey person, string? username, Guid userId, string? proof)
-    {
-        var user = RequireLinkable(userId);
-        if (proof is not null && (user.IsDisabled || !server.SessionExists(userId, proof)))
+        RequireUnlinked(identity.Person);
+        if (RequireLinkableByOwner(userId).IsDisabled || !server.SessionExists(userId, proof))
         {
             throw new AccountProblemException(AccountProblem.AccessChanged);
         }
+    }
 
-        var state = store.Current;
-        var setup = state.Setups.FirstOrDefault(s => s.Person == person);
-        if (state.LinkOf(person) is not null)
+    /// <summary>Checks that a person has no account yet.</summary>
+    /// <param name="person">The person.</param>
+    /// <exception cref="AccountProblemException">They have one.</exception>
+    public void RequireUnlinked(PersonKey person)
+    {
+        if (store.Current.LinkOf(person) is not null)
         {
             throw new AccountProblemException(AccountProblem.PersonAlreadyLinked);
         }
+    }
 
-        store.Update(s => (proof is null ? s : s.WithConfirmedAccess(person)).WithoutWaiting(person).WithoutSetup(person).WithLink(new AccountLink
+    private void Link(PersonKey person, string? username, Guid userId, AccessState access)
+    {
+        RequireLinkable(userId);
+        RequireUnlinked(person);
+        var setup = store.Current.Setups.FirstOrDefault(s => s.Person == person);
+        store.Update(s => (access == AccessState.Granted ? s.WithConfirmedAccess(person) : s).WithoutWaiting(person).WithoutSetup(person).WithLink(new AccountLink
         {
             Person = person,
             UserId = userId,
             Username = username ?? s.Waiting.FirstOrDefault(w => w.Person == person)?.Username,
             LinkedAt = time.GetUtcNow(),
-            Access = proof is null ? AccessState.Unknown : AccessState.Granted,
+            Access = access,
             AccessChangedAt = time.GetUtcNow(),
         }));
         Log.Linked(logger, userId);
@@ -230,8 +307,6 @@ public sealed partial class AccountService(
         {
             Log.SetupAbandoned(logger, abandoned);
         }
-
-        return Task.CompletedTask;
     }
 
     /// <summary>Removes a link and ends the sessions that were started through it. The account stays as it is.</summary>

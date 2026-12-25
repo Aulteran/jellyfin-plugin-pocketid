@@ -302,15 +302,18 @@ public sealed class SignOutTests : HostTest
     {
         var user = Host.Jellyfin.Add("someone");
         var proof = Secrets.Hash(Host.Jellyfin.NewToken(user.Id));
+        var device = new ClientDevice("device-1", "Firefox", IPAddress.Loopback);
         var identity = new PocketIdIdentity(new PersonKey(Host.Issuer.Issuer, Host.Issuer.Subject), "alice", "sid-1")
         {
             AskedAt = Host.Clock.GetUtcNow(),
             StartedAt = Host.Clock.GetUtcNow(),
         };
         Assert.Equal(HttpStatusCode.OK, await SendAsync(Host.Issuer.CreateLogoutToken()));
-        await Assert.ThrowsAsync<AccountProblemException>(() => Host.Accounts.LinkOwnAsync(identity, user.Id, proof));
+        await Assert.ThrowsAsync<AccountProblemException>(() => Host.Accounts.LinkOwnAsync(
+            identity, user.Id, proof, FakeJellyfin.PasswordOf("someone"), device));
         Assert.Empty(Host.Store.Current.Links);
-        await Host.Accounts.LinkOwnAsync(identity with { StartedAt = Host.Clock.GetUtcNow() }, user.Id, proof);
+        await Host.Accounts.LinkOwnAsync(
+            identity with { StartedAt = Host.Clock.GetUtcNow() }, user.Id, proof, FakeJellyfin.PasswordOf("someone"), device);
     }
 
     [Fact]

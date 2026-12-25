@@ -10,9 +10,11 @@ using Jellyfin.Plugin.PocketId.Passwords;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Events;
+using MediaBrowser.Controller.Events.Authentication;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
@@ -132,6 +134,47 @@ public sealed class JellyfinServer(
         }
 
         return user.IsParentalScheduleAllowed() ? null : SignInRefusal.Schedule;
+    }
+
+    /// <inheritdoc />
+    public bool HasPasswordProvider(string id) =>
+        users.GetAuthenticationProviders().Any(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <inheritdoc />
+    public async Task<bool> CheckPasswordAsync(Guid id, string password, ClientDevice device)
+    {
+        var (name, address) = (Require(id).Username, device.Address.ToString());
+        try
+        {
+            // Jellyfin uses this in the same way when somebody changes their own password. It counts wrong ones, resets the count
+            // after a right one, and saves nothing else about the user unless it disables the account.
+            if (await users.AuthenticateUser(name, password, address, isUserSession: false).ConfigureAwait(false) is { } user)
+            {
+                // It looks for the name, which could have gone to somebody else a moment ago.
+                return user.Id == id;
+            }
+        }
+        catch (SecurityException)
+        {
+            throw new SignInRefusedException(CheckSignIn(id, device.Address) ?? SignInRefusal.Password);
+        }
+        catch (Exception exception)
+        {
+            // It can come from the authentication provider of another plugin, and nobody knows what its text holds.
+            throw new InvalidOperationException($"Jellyfin could not check the password: {exception.GetType().Name}.");
+        }
+
+        // At a login, Jellyfin's SessionManager reports a wrong password, and the activity log in the dashboard shows it.
+        await events.PublishAsync(new AuthenticationRequestEventArgs(new AuthenticationRequest
+        {
+            Username = name,
+            App = "Pocket ID for Jellyfin",
+            AppVersion = host.ApplicationVersionString,
+            DeviceId = device.DeviceId,
+            DeviceName = device.DeviceName,
+            RemoteEndPoint = address,
+        })).ConfigureAwait(false);
+        return false;
     }
 
     /// <inheritdoc />

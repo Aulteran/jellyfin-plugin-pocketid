@@ -26,7 +26,14 @@ public sealed record PendingSignIn(AuthorizationAttempt Attempt, string ReturnUr
 /// <param name="Browser">The hash of the cookie of the browser that finished it.</param>
 /// <param name="ReturnUrl">Where to go afterwards.</param>
 /// <param name="Link">Set when it is for linking and not for signing in.</param>
-public sealed record Ticket(PocketIdIdentity Identity, Guid UserId, string Browser, string ReturnUrl, LinkIntent? Link);
+public sealed record Ticket(PocketIdIdentity Identity, Guid UserId, string Browser, string ReturnUrl, LinkIntent? Link)
+{
+    /// <summary>Gets when the ticket expires. For a link, whose ticket is put back after a wrong password.</summary>
+    public DateTimeOffset Expires { get; init; }
+
+    /// <summary>Gets how many wrong passwords came with it.</summary>
+    public int WrongPasswords { get; init; }
+}
 
 /// <summary>
 /// The sign-ins that are under way. A restart forgets them, and people start again. Anybody can start one, so until Pocket
@@ -50,6 +57,9 @@ public sealed class SignInRequests(TimeProvider time)
     /// <summary>The most sign-ins one browser keeps, so that its cookies never get too large for a proxy.</summary>
     private const int PerBrowser = 3;
 
+    /// <summary>How many wrong passwords one confirmation takes. Jellyfin's own limit for the account counts them too.</summary>
+    private const int PasswordTries = 5;
+
     private const int Capacity = 10_000;
     private const int PerOwner = 20;
 
@@ -66,6 +76,32 @@ public sealed class SignInRequests(TimeProvider time)
 
     /// <summary>Gets the tickets that wait for a person to confirm a link.</summary>
     public PendingStore<Ticket> LinkTickets { get; } = new(time, LinkTicketLifetime, Capacity, PerOwner);
+
+    /// <summary>Keeps a ticket for a link.</summary>
+    /// <param name="ticket">The ticket.</param>
+    /// <param name="value">What it stands for.</param>
+    public void AddLinkTicket(string ticket, Ticket value) =>
+        LinkTickets.Add(ticket, value.Identity.Person, value with { Expires = time.GetUtcNow() + LinkTicketLifetime });
+
+    /// <summary>
+    /// Lets the person try again after a wrong password. The ticket was out while it was checked, so one ticket never tries two
+    /// passwords at once.
+    /// </summary>
+    /// <param name="ticket">The ticket.</param>
+    /// <param name="value">What it stands for.</param>
+    /// <param name="isWrong">Whether a wrong password came with it, and not none.</param>
+    /// <returns>Whether there is another try.</returns>
+    public bool TryAgain(string ticket, Ticket value, bool isWrong)
+    {
+        var next = value with { WrongPasswords = value.WrongPasswords + (isWrong ? 1 : 0) };
+        if (next.WrongPasswords >= PasswordTries || next.Expires <= time.GetUtcNow())
+        {
+            return false;
+        }
+
+        LinkTickets.PutBack(ticket, next.Identity.Person, next, next.Expires);
+        return true;
+    }
 
     /// <summary>Gets the requests to link, by cookie.</summary>
     public PendingStore<LinkIntent> Intents { get; } = new(time, IntentLifetime, Capacity, PerOwner);

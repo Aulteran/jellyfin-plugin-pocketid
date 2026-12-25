@@ -16,6 +16,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
     private readonly Dictionary<Guid, uint> _versions = [];
     private readonly Dictionary<string, Guid> _tokens = [];
     private readonly ConcurrentDictionary<Guid, string> _pictures = new();
+    private readonly Dictionary<Guid, int> _wrongPasswords = [];
 
     /// <summary>Gets or sets what runs before a change, named by the method. It may throw, as a crash would.</summary>
     public Action<string>? Before { get; set; }
@@ -28,6 +29,18 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     /// <summary>Gets or sets what else can keep every user from signing in.</summary>
     public SignInLimits Limits { get; set; } = new(null, true, false, true);
+
+    /// <summary>Gets or sets after how many wrong passwords Jellyfin disables an account.</summary>
+    public int? WrongPasswordLimit { get; set; }
+
+    /// <summary>Gets the authentication providers of other plugins. They know the same passwords and leave none in Jellyfin.</summary>
+    public HashSet<string> OtherProviders { get; } = [];
+
+    /// <summary>Gets or sets what happens after a password was checked and before the answer is there.</summary>
+    public Func<Task>? WhileChecking { get; set; }
+
+    /// <summary>Gets how many passwords were checked.</summary>
+    public int PasswordChecks { get; private set; }
 
     /// <summary>Gets or sets whether Jellyfin itself refuses to start sessions.</summary>
     public bool TooManySessions { get; set; }
@@ -98,6 +111,50 @@ internal sealed class FakeJellyfin : IJellyfinServer
         {
             return _versions[id];
         }
+    }
+
+    public static string PasswordOf(string name) => $"the-password-of-{name}";
+
+    /// <summary>Says how many wrong passwords there were since the last right one.</summary>
+    public int WrongPasswordsOf(Guid id)
+    {
+        lock (_lock)
+        {
+            return _wrongPasswords.GetValueOrDefault(id);
+        }
+    }
+
+    public bool HasPasswordProvider(string id) =>
+        id is RefusingAuthenticationProvider.JellyfinId or RefusingAuthenticationProvider.Id || OtherProviders.Contains(id);
+
+    /// <summary>As Jellyfin's UserManager: it checks the password first and the account only after a right one.</summary>
+    public async Task<bool> CheckPasswordAsync(Guid id, string password, ClientDevice device)
+    {
+        var (isRight, refusal) = Check(id, password, device);
+        await (WhileChecking?.Invoke() ?? Task.CompletedTask);
+        return refusal is { } reason ? throw new SignInRefusedException(reason) : isRight;
+    }
+
+    private (bool IsRight, SignInRefusal? Refusal) Check(Guid id, string password, ClientDevice device)
+    {
+        lock (_lock)
+        {
+            PasswordChecks++;
+            var user = _users[id];
+            var isRight = OtherProviders.Contains(user.PasswordProviderId) ? password == PasswordOf(user.Name)
+                : user.PasswordProviderId is "" or RefusingAuthenticationProvider.JellyfinId
+                    && password == (user.HasPassword ? PasswordOf(user.Name) : string.Empty);
+            if (!isRight)
+            {
+                var count = _wrongPasswords[id] = _wrongPasswords.GetValueOrDefault(id) + 1;
+                _users[id] = count >= WrongPasswordLimit ? user with { IsDisabled = true } : user;
+                return (false, null);
+            }
+
+            _wrongPasswords[id] = user.IsDisabled ? _wrongPasswords.GetValueOrDefault(id) : 0;
+        }
+
+        return (true, CheckSignIn(id, device.Address));
     }
 
     public Task EndAllSessionsAsync(Guid userId) => ChangeAsync(nameof(EndAllSessionsAsync), () =>

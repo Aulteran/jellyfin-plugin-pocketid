@@ -13,6 +13,9 @@ public static class Pages
         main{max-width:26rem;padding:2rem;text-align:center}h1{font-size:1.4rem;color:#fff}
         a,button{display:inline-block;margin:.5rem;padding:.7rem 1.4rem;border:0;border-radius:.3rem;background:#00a4dc;color:#000;font:inherit;text-decoration:none;cursor:pointer}
         a.plain{background:#333;color:#fff}
+        form{margin:1.5rem 0;text-align:left}label{display:block;margin:1rem 0 .3rem}form button{display:block;width:100%;margin:1rem 0 0}button:disabled{opacity:.6}
+        input{box-sizing:border-box;width:100%;padding:.7rem;border:1px solid #777;border-radius:.3rem;background:#222;color:#fff;font:inherit}
+        input[readonly]{border-color:#333;color:#bbb}#problem{margin:.5rem 0 0;color:#ff9b91}
         """;
 
     /// <summary>
@@ -22,11 +25,12 @@ public static class Pages
     /// </summary>
     private const string Script = """
         (() => {
-          const main = document.querySelector('main'), data = main.dataset;
+          const main = document.querySelector('main'), data = main.dataset, form = main.querySelector('form');
+          const password = document.getElementById('password'), problem = document.getElementById('problem');
           const show = (title, text) => {
             main.querySelector('h1').textContent = title;
             main.querySelector('p').textContent = text;
-            main.querySelectorAll('button').forEach(b => b.remove());
+            if (form) form.remove();
             document.getElementById('next').hidden = false;
           };
           const browser = () => {
@@ -56,14 +60,22 @@ public static class Pages
             localStorage.setItem('jellyfin_credentials', JSON.stringify(saved));
             localStorage.setItem('enableAutoLogin', 'true');
           };
+          const tryAgain = text => {
+            problem.textContent = text;
+            password.value = '';
+            password.setAttribute('aria-invalid', 'true');
+            form.querySelector('button').disabled = false;
+            password.focus();
+          };
           const complete = async () => {
             try {
               const response = await fetch(data.base + '/PocketId/complete', {
                 method: 'POST', credentials: 'same-origin', cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ticket: data.ticket, deviceId: device(), deviceName: browser() })
+                body: JSON.stringify({ ticket: data.ticket, deviceId: device(), deviceName: browser(), password: form ? password.value : undefined })
               });
               const answer = await response.json();
+              if (form && ['wrong_password', 'password_needed'].includes(answer.error)) return tryAgain(answer.message);
               if (!response.ok) return show(answer.title, answer.message);
               if (answer.accessToken) store(answer);
               location.replace(answer.returnUrl);
@@ -72,8 +84,14 @@ public static class Pages
             }
           };
           history.replaceState(null, '', data.base + '/PocketId/callback');
-          const button = main.querySelector('button');
-          if (button) button.addEventListener('click', () => { button.disabled = true; complete(); });
+          if (form) form.addEventListener('submit', event => {
+            event.preventDefault();
+            const button = form.querySelector('button');
+            if (button.disabled) return;
+            button.disabled = true;
+            problem.textContent = '';
+            complete();
+          });
           else complete();
         })();
         """;
@@ -92,7 +110,10 @@ public static class Pages
         "One moment.",
         $"""<a id="next" hidden href="{Encode(settings.PublicUrl)}/PocketId/start">Start again</a>""");
 
-    /// <summary>Makes a page that asks the person to confirm which two accounts will be linked.</summary>
+    /// <summary>
+    /// Makes a page that asks the person to confirm which two accounts will be linked, with the password of the one in Jellyfin.
+    /// The fields have no names, so not even a browser without scripts could put the password in an address.
+    /// </summary>
     /// <param name="response">The response, for its headers.</param>
     /// <param name="settings">The settings.</param>
     /// <param name="ticket">The ticket.</param>
@@ -107,7 +128,11 @@ public static class Pages
         ticket,
         "Link these accounts?",
         $"Pocket ID account “{pocketIdName}” will be able to sign in as Jellyfin user “{jellyfinName}”. Continue only if both are yours.",
-        $"""<button type="button">Link accounts</button><a id="next" class="plain" href="{Encode(settings.PublicUrl)}/web/">Back to Jellyfin</a>""");
+        $"""
+            <form method="post"><label for="username">Jellyfin username</label><input id="username" type="text" autocomplete="username" readonly value="{Encode(jellyfinName)}">
+            <label for="password">Jellyfin password</label><input id="password" type="password" autocomplete="current-password" required aria-describedby="problem">
+            <p id="problem" role="alert"></p><button type="submit">Link accounts</button></form><a id="next" class="plain" href="{Encode(settings.PublicUrl)}/web/">Back to Jellyfin</a>
+            """);
 
     /// <summary>Makes a page that explains a refusal.</summary>
     /// <param name="response">The response, for its headers.</param>

@@ -38,6 +38,10 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
     public static readonly Refusal BadRequest = new(
         400, "bad_request", "Not understood", "The request is incomplete.");
 
+    /// <summary>Somebody tried too many passwords with one confirmation.</summary>
+    public static readonly Refusal TooManyTries = new(
+        401, "too_many_tries", "Please start again", "The password was wrong too often. Nothing was linked.");
+
     /// <summary>A change in Jellyfin would leave nobody who can use a password.</summary>
     public static readonly Refusal RecoveryAdminNeeded = new(
         409, "recovery_admin_needed", "Not possible", "This user is the recovery administrator, the only one who can use a password now. Choose another one, or allow passwords, first.");
@@ -70,6 +74,7 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
         SignInRefusal.AccountDisabled => From(AccountProblem.AccountDisabled),
         SignInRefusal.RemoteAccess => new(
             403, "remote_access", "Not from here", "Your Jellyfin account cannot be used from outside the local network."),
+        SignInRefusal.Password => From(AccountProblem.PasswordNotUsable),
         SignInRefusal.Schedule => new(
             403, "schedule", "Not at this time", "Your Jellyfin account cannot be used at this time."),
         _ => new(
@@ -96,6 +101,12 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
             400, "not_suitable_for_recovery", "Not possible", "The recovery administrator must be an enabled Jellyfin administrator with a Jellyfin password and without a link."),
         AccountProblem.NotFound => new(
             404, "not_found", "Not found", "There is no such entry."),
+        AccountProblem.PasswordNotUsable => new(
+            403, "password_not_usable", "An administrator has to help", "To link your own account you need its Jellyfin password, and this account has none that can be used. Ask the administrator to link the two."),
+        AccountProblem.PasswordNeeded => new(
+            400, "password_needed", "Password needed", "Enter the password of your Jellyfin account."),
+        AccountProblem.WrongPassword => new(
+            401, "wrong_password", "Wrong password", "This is not the password of your Jellyfin account."),
         AccountProblem.UsernameNotUsable => new(
             409, "username_not_usable", "Not possible", "This username is taken or Jellyfin does not allow it."),
         _ => new(

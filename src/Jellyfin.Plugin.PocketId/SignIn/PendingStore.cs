@@ -75,6 +75,27 @@ public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int ca
         }
     }
 
+    /// <summary>Puts a value back that was taken out and not used up. It gets no more time than it had.</summary>
+    /// <param name="key">The secret.</param>
+    /// <param name="owner">Who it is for.</param>
+    /// <param name="value">The value.</param>
+    /// <param name="expires">When it was going to expire.</param>
+    public void PutBack(string key, object owner, T value, DateTimeOffset expires)
+    {
+        lock (_lock)
+        {
+            // The list stays in the order in which its entries expire.
+            var before = _oldestFirst.Last;
+            while (before is not null && before.Value.Expires > expires)
+            {
+                before = before.Previous;
+            }
+
+            var entry = new Entry(Secrets.Hash(key), owner, value, expires);
+            _entries.Add(entry.Key, before is null ? _oldestFirst.AddFirst(entry) : _oldestFirst.AddAfter(before, entry));
+        }
+    }
+
     private void RemoveExpired()
     {
         while (_oldestFirst.First is { } oldest && oldest.Value.Expires <= time.GetUtcNow())

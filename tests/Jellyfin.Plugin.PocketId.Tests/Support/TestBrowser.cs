@@ -49,8 +49,9 @@ internal sealed partial class TestBrowser : IDisposable
         return TicketPattern().Match(page).Groups[1].Value;
     }
 
-    public Task<HttpResponseMessage> CompleteAsync(string? ticket, string? origin = null, string deviceId = "device-1") => PostAsync(
-        "/PocketId/complete", new { ticket, deviceId, deviceName = "Firefox" }, null, origin ?? _host.PublicUrl);
+    public Task<HttpResponseMessage> CompleteAsync(
+        string? ticket, string? origin = null, string deviceId = "device-1", string? password = null) => PostAsync(
+        "/PocketId/complete", new { ticket, deviceId, deviceName = "Firefox", password }, null, origin ?? _host.PublicUrl);
 
     public async Task<HttpResponseMessage> PostAsync(string path, object? body, string? token, string? origin) =>
         await SendAsync(HttpMethod.Post, path, body, token, origin);

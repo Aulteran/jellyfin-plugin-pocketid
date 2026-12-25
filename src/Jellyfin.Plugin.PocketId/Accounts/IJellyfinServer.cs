@@ -49,6 +49,9 @@ public enum SignInRefusal
 
     /// <summary>The user has too many sessions, or may not use this device.</summary>
     SessionNotAllowed,
+
+    /// <summary>The account's authentication provider refuses every password.</summary>
+    Password,
 }
 
 /// <summary>Jellyfin did not start the session.</summary>
@@ -124,6 +127,22 @@ public interface IJellyfinServer
     /// <param name="id">The user ID.</param>
     /// <returns>The limits, or null if there is no such user.</returns>
     SignInLimits? GetSignInLimits(Guid id);
+
+    /// <summary>Says whether Jellyfin has an enabled authentication provider with this name.</summary>
+    /// <param name="id">The authentication provider.</param>
+    /// <returns>Whether it can check passwords.</returns>
+    bool HasPasswordProvider(string id);
+
+    /// <summary>
+    /// Has Jellyfin check a user's password, as at its own login but without a session. A wrong one counts and is reported as
+    /// there, and can disable the account.
+    /// </summary>
+    /// <param name="id">The user ID.</param>
+    /// <param name="password">The password.</param>
+    /// <param name="device">The browser.</param>
+    /// <returns>Whether it is right.</returns>
+    /// <exception cref="SignInRefusedException">Jellyfin does not let the user in, whatever the password.</exception>
+    Task<bool> CheckPasswordAsync(Guid id, string password, ClientDevice device);
 
     /// <summary>Starts a session.</summary>
     /// <param name="id">The user ID.</param>

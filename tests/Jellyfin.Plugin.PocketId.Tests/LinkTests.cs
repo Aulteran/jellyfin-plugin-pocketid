@@ -13,6 +13,8 @@ public sealed class LinkTests : HostTest
     private JellyfinUser _user = null!;
     private string _token = null!;
 
+    private string Password => FakeJellyfin.PasswordOf(_user.Name);
+
     [Fact]
     public async Task A_signed_in_user_links_their_own_account()
     {
@@ -25,7 +27,7 @@ public sealed class LinkTests : HostTest
         Assert.Empty(Host.Store.Current.Links);
 
         var ticket = page.Split("data-ticket=\"")[1].Split('"')[0];
-        using var complete = await Browser.CompleteAsync(ticket);
+        using var complete = await Browser.CompleteAsync(ticket, password: Password);
         Assert.Equal(HttpStatusCode.OK, complete.StatusCode);
         Assert.Null(JsonNode.Parse(await complete.Content.ReadAsStringAsync())!["accessToken"]);
         var link = Assert.Single(Host.Store.Current.Links);
@@ -116,7 +118,7 @@ public sealed class LinkTests : HostTest
 
         // The attacker's confirmation, sent from the victim's browser.
         var ticket = await attacker.GetTicketAsync(await AuthorizeLinkAsync(attacker));
-        await AssertRefusedAsync(await Browser.CompleteAsync(ticket), HttpStatusCode.BadRequest, "expired");
+        await AssertRefusedAsync(await Browser.CompleteAsync(ticket, password: Password), HttpStatusCode.BadRequest, "expired");
 
         // An ordinary sign-in in the victim's browser is never turned into a link.
         (_user, _token) = victim;
@@ -131,7 +133,7 @@ public sealed class LinkTests : HostTest
         SignInToJellyfin("alice");
         var ticket = await Browser.GetTicketAsync(await AuthorizeLinkAsync(Browser));
         await Host.Jellyfin.EndSessionAsync(_user.Id, Secrets.Hash(_token));
-        await AssertRefusedAsync(await Browser.CompleteAsync(ticket), HttpStatusCode.Conflict, "access_changed");
+        await AssertRefusedAsync(await Browser.CompleteAsync(ticket, password: Password), HttpStatusCode.Conflict, "access_changed");
         Assert.Empty(Host.Store.Current.Links);
     }
 
@@ -141,11 +143,11 @@ public sealed class LinkTests : HostTest
         SignInToJellyfin("alice");
         var ticket = await Browser.GetTicketAsync(await AuthorizeLinkAsync(Browser));
         Host.Clock.Advance(TimeSpan.FromMinutes(5));
-        await AssertRefusedAsync(await Browser.CompleteAsync(ticket), HttpStatusCode.BadRequest, "expired");
+        await AssertRefusedAsync(await Browser.CompleteAsync(ticket, password: Password), HttpStatusCode.BadRequest, "expired");
 
         ticket = await Browser.GetTicketAsync(await AuthorizeLinkAsync(Browser));
-        (await Browser.CompleteAsync(ticket)).Dispose();
-        await AssertRefusedAsync(await Browser.CompleteAsync(ticket), HttpStatusCode.BadRequest, "expired");
+        (await Browser.CompleteAsync(ticket, password: Password)).Dispose();
+        await AssertRefusedAsync(await Browser.CompleteAsync(ticket, password: Password), HttpStatusCode.BadRequest, "expired");
     }
 
     [Fact]
@@ -172,7 +174,7 @@ public sealed class LinkTests : HostTest
         Host.Issuer.Subject = "someone-else";
         var ticket = await Browser.GetTicketAsync(await AuthorizeLinkAsync(Browser));
         Host.Store.Update(s => s with { Settings = s.Settings! with { RecoveryAdminId = _user.Id } });
-        await AssertRefusedAsync(await Browser.CompleteAsync(ticket), HttpStatusCode.Conflict, "recovery_admin");
+        await AssertRefusedAsync(await Browser.CompleteAsync(ticket, password: Password), HttpStatusCode.Conflict, "recovery_admin");
         await AssertRefusedAsync(
             await Browser.PostAsync("/PocketId/link", new { }, _token, Host.PublicUrl), HttpStatusCode.Conflict, "recovery_admin");
         Assert.Single(Host.Store.Current.Links);
@@ -200,7 +202,8 @@ public sealed class LinkTests : HostTest
 
     private async Task LinkAsync()
     {
-        using var response = await Browser.CompleteAsync(await Browser.GetTicketAsync(await AuthorizeLinkAsync(Browser)));
+        using var response = await Browser.CompleteAsync(
+            await Browser.GetTicketAsync(await AuthorizeLinkAsync(Browser)), password: Password);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 }

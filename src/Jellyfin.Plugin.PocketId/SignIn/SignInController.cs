@@ -95,7 +95,7 @@ public sealed class SignInController(
     }
 
     /// <summary>Exchanges a ticket for a Jellyfin session, or makes the link the person confirmed.</summary>
-    /// <param name="body">The ticket and the browser's device ID.</param>
+    /// <param name="body">The ticket, the browser's device ID and, for a link, the Jellyfin password.</param>
     /// <returns>The session, or where to go next.</returns>
     [HttpPost("complete")]
     [AllowAnonymous]
@@ -109,19 +109,19 @@ public sealed class SignInController(
             return Refuse(Refusal.Expired);
         }
 
-        BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
-        if (ticket.Link is { } link)
-        {
-            await accounts.LinkOwnAsync(ticket.Identity, link.UserId, link.TokenHash).ConfigureAwait(false);
-            return Ok(new CompleteResponse { ReturnUrl = ticket.ReturnUrl });
-        }
-
         if (!IsPrintable(body!.DeviceId, 256) || !IsPrintable(body.DeviceName, 64))
         {
+            BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
             return Refuse(Refusal.BadRequest);
         }
 
         var device = new ClientDevice(body.DeviceId!, body.DeviceName!, HttpContext.GetNormalizedRemoteIP());
+        if (ticket.Link is { } link)
+        {
+            return await ConfirmLinkAsync(settings, body, ticket, link, device).ConfigureAwait(false);
+        }
+
+        BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
         var session = await accounts.StartSessionAsync(ticket.Identity, ticket.UserId, device).ConfigureAwait(false);
         Log.SignedIn(logger, ticket.UserId);
         pictures.Add(ticket.Identity, ticket.UserId);
@@ -152,7 +152,7 @@ public sealed class SignInController(
             return Task.FromResult<IActionResult>(Refuse(Refusal.NeedsUser));
         }
 
-        accounts.RequireLinkable(userId);
+        accounts.RequireLinkableByOwner(userId);
         var cookie = BrowserCookies.Set(
             Response, settings, BrowserCookies.Link, SameSiteMode.Strict, SignInRequests.IntentLifetime);
         requests.Intents.Add(cookie, userId, new LinkIntent(userId, Secrets.Hash(token)));
@@ -187,16 +187,40 @@ public sealed class SignInController(
 
     private ContentResult ConfirmLink(PocketIdSettings settings, PocketIdIdentity identity, PendingSignIn pending, LinkIntent link)
     {
-        var user = accounts.RequireLinkable(link.UserId);
-        if (store.Current.LinkOf(identity.Person) is not null)
+        var user = accounts.RequireLinkableByOwner(link.UserId);
+        accounts.RequireUnlinked(identity.Person);
+        var ticket = Secrets.New();
+        requests.AddLinkTicket(
+            ticket, new Ticket(identity, user.Id, NewBrowser(settings, SignInRequests.LinkTicketLifetime), pending.ReturnUrl, link));
+        return Pages.ConfirmLink(Response, settings, ticket, identity.Username ?? identity.Person.Subject, user.Name);
+    }
+
+    private async Task<IActionResult> ConfirmLinkAsync(
+        PocketIdSettings settings, CompleteRequest body, Ticket ticket, LinkIntent link, ClientDevice device)
+    {
+        try
         {
-            throw new AccountProblemException(AccountProblem.PersonAlreadyLinked);
+            await accounts.LinkOwnAsync(ticket.Identity, link.UserId, link.TokenHash, body.Password, device).ConfigureAwait(false);
+        }
+        catch (AccountProblemException exception) when (exception.Problem is AccountProblem.PasswordNeeded or AccountProblem.WrongPassword)
+        {
+            // Whoever mistypes keeps the page. After anything else, the person starts again.
+            if (requests.TryAgain(body.Ticket!, ticket, exception.Problem == AccountProblem.WrongPassword))
+            {
+                throw;
+            }
+
+            BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
+            return Refuse(Refusal.TooManyTries);
+        }
+        catch
+        {
+            BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
+            throw;
         }
 
-        var ticket = Secrets.New();
-        requests.LinkTickets.Add(
-            ticket, identity.Person, new Ticket(identity, user.Id, NewBrowser(settings, SignInRequests.LinkTicketLifetime), pending.ReturnUrl, link));
-        return Pages.ConfirmLink(Response, settings, ticket, identity.Username ?? identity.Person.Subject, user.Name);
+        BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
+        return Ok(new CompleteResponse { ReturnUrl = ticket.ReturnUrl });
     }
 
     private string NewBrowser(PocketIdSettings settings, TimeSpan lifetime) => Secrets.Hash(
@@ -291,7 +315,7 @@ public sealed class SignInLogLimit(TimeProvider time)
     }
 }
 
-/// <summary>What the sign-in page sends.</summary>
+/// <summary>What the sign-in page sends. Not a record: the text of one would show the password.</summary>
 public sealed class CompleteRequest
 {
     /// <summary>Gets the ticket.</summary>
@@ -305,6 +329,10 @@ public sealed class CompleteRequest
     /// <summary>Gets the browser's name.</summary>
     [JsonPropertyName("deviceName")]
     public string? DeviceName { get; init; }
+
+    /// <summary>Gets the password of the Jellyfin account that is to be linked.</summary>
+    [JsonPropertyName("password")]
+    public string? Password { get; init; }
 }
 
 /// <summary>What the sign-in page gets.</summary>

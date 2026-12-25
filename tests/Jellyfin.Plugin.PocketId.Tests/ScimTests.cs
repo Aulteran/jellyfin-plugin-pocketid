@@ -440,7 +440,8 @@ public sealed class ScimTests : HostTest
         var existing = Host.Jellyfin.Add("someone", admin: true);
         await (access == AccessState.Granted
             ? Host.Accounts.LinkOwnAsync(
-                new PocketIdIdentity(Person("id-alice"), null, null), existing.Id, Secrets.Hash(Host.Jellyfin.NewToken(existing.Id)))
+                new PocketIdIdentity(Person("id-alice"), null, null), existing.Id, Secrets.Hash(Host.Jellyfin.NewToken(existing.Id)),
+                FakeJellyfin.PasswordOf("someone"), new ClientDevice("device-1", "Firefox", System.Net.IPAddress.Loopback))
             : Host.Accounts.LinkAsync(Person("id-alice"), existing.Id));
         using var pocketId = Host.NewSync();
         pocketId.Add(Alice);
@@ -893,7 +894,8 @@ public sealed class ScimTests : HostTest
         {
             id = Host.Jellyfin.Add("alice").Id;
             await Host.Accounts.LinkOwnAsync(
-                new PocketIdIdentity(Person("id-alice"), "alice", null), id, Secrets.Hash(Host.Jellyfin.NewToken(id)));
+                new PocketIdIdentity(Person("id-alice"), "alice", null), id, Secrets.Hash(Host.Jellyfin.NewToken(id)),
+                FakeJellyfin.PasswordOf("alice"), new ClientDevice("device-1", "Firefox", System.Net.IPAddress.Loopback));
         }
         else
         {

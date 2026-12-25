@@ -416,11 +416,14 @@ public sealed class AccountServiceTests : IDisposable
         var user = _jellyfin.Add("alice");
         var proof = Secrets.Hash(_jellyfin.NewToken(user.Id));
         await _jellyfin.EndSessionAsync(user.Id, proof);
-        await AssertProblemAsync(AccountProblem.AccessChanged, () => _accounts.LinkOwnAsync(Person("alice") with { Username = null }, user.Id, proof));
+        await AssertProblemAsync(AccountProblem.AccessChanged, () => LinkOwnAsync(Person("alice") with { Username = null }, proof));
 
         proof = Secrets.Hash(_jellyfin.NewToken(user.Id));
-        await _accounts.LinkOwnAsync(Person("alice"), user.Id, proof);
+        await LinkOwnAsync(Person("alice"), proof);
         Assert.False(_store.Current.LinkOf(user.Id)!.CreatedByPlugin);
+
+        Task LinkOwnAsync(PocketIdIdentity identity, string session) =>
+            _accounts.LinkOwnAsync(identity, user.Id, session, FakeJellyfin.PasswordOf("alice"), Browser);
     }
 
     [Fact]
