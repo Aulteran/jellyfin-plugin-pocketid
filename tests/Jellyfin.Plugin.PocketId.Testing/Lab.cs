@@ -27,6 +27,9 @@ public sealed class Lab : IDisposable
     /// <summary>Gets Jellyfin's address, without a trailing slash.</summary>
     public string JellyfinUrl { get; }
 
+    /// <summary>Gets or sets the path that Jellyfin's API is below, for the round with a base path.</summary>
+    public string BasePath { get; set; } = string.Empty;
+
     /// <summary>Gets Pocket ID's address, which is also its issuer.</summary>
     public string PocketIdUrl { get; }
 
@@ -38,6 +41,9 @@ public sealed class Lab : IDisposable
 
     /// <summary>Gets the seeded OIDC client's secret.</summary>
     public string ClientSecret => _credentials["pocketId"]!["client"]!["secret"]!.GetValue<string>();
+
+    /// <summary>Gets the ID of the group that may use Jellyfin.</summary>
+    public string GroupId => _credentials["pocketId"]!["groupId"]!.GetValue<string>();
 
     /// <summary>Opens the lab named by the POCKETID_LAB environment variable.</summary>
     /// <returns>The lab.</returns>
@@ -74,7 +80,7 @@ public sealed class Lab : IDisposable
     /// <returns>The raw response.</returns>
     public async Task<HttpResponseMessage> JellyfinLoginAsync(string name, string password)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{JellyfinUrl}/Users/AuthenticateByName")
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{JellyfinUrl}{BasePath}/Users/AuthenticateByName")
         {
             Content = JsonContent.Create(new Dictionary<string, string> { ["Username"] = name, ["Pw"] = password }),
         };
@@ -100,7 +106,7 @@ public sealed class Lab : IDisposable
     /// <param name="token">The access token, if any.</param>
     /// <returns>The JSON answer, or null when it is empty.</returns>
     public Task<JsonNode?> JellyfinAsync(HttpMethod method, string path, object? body = null, string? token = null) =>
-        SendAsync(method, JellyfinUrl + path, body, "Authorization", JellyfinHeader(token));
+        SendAsync(method, JellyfinUrl + BasePath + path, body, "Authorization", JellyfinHeader(token));
 
     /// <inheritdoc />
     public void Dispose() => Http.Dispose();
