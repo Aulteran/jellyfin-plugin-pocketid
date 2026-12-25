@@ -527,13 +527,16 @@ def seed_jellyfin(lab):
                               ("Shows", "tvshows", ["Series", "Season", "Episode"])):
         query = urllib.parse.urlencode({
             "name": name, "collectionType": kind, "paths": str(media / name),
-            "refreshLibrary": "true"})
+            "refreshLibrary": "false"})
         options = {
             "EnableInternetProviders": False,
             "PathInfos": [{"Path": str(media / name)}],
             "TypeOptions": [{"Type": t, "MetadataFetchers": [], "ImageFetchers": []} for t in types],
         }
         jellyfin_api("POST", f"/Library/VirtualFolders?{query}", {"LibraryOptions": options}, token)
+    # One scan, queued after both are added. The scan that `refreshLibrary` asks for is skipped when
+    # another is running, and then these libraries would stay empty.
+    jellyfin_api("POST", "/Library/Refresh", token=token)
 
     def library_is_scanned():
         counts = jellyfin_api("GET", "/Items/Counts", token=token)
