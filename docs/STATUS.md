@@ -10,11 +10,14 @@ independently of whoever built it.
 | 3. SCIM | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 396 unit tests passed, and 55 lab tests on each Jellyfin version |
 | 4. Sign-out and passwords | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 512 unit tests passed, and 82 lab tests on each Jellyfin version |
 | 5. Admin page, guides and profile pictures | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 615 unit tests passed, and 97 lab tests on each Jellyfin version. Admin page and login button also looked at in a browser on 12.4, at phone and desktop size |
-| 6. Independent security review | In progress | |
-| 7. Release preparation, update runbook, then the README marked complete | Planned | |
+| 6. Independent security review | Done | 2026-12-25: a separate reviewer attacked the plugin, and its confirmed findings are fixed. `lab.py --jellyfin 12.0,12.4 verify` from clean labs: 20 script and 706 unit tests passed, and 105 lab tests on each Jellyfin version, now also over HTTPS and with a base path. The most important attacks were repeated on 12.4 after the fixes and fail |
+| 7. Release preparation, update runbook, then the README marked complete | In progress | |
 
 Known limits: tested only on macOS with Apple silicon. No published checksum was found for the
 Jellyfin and ffmpeg archives used by the lab.
 
 When many people lose access in one change, Pocket ID 3.4.0 does not send a logout for each of them.
 In the lab this began at 8 people. The next SCIM sync signs the others out, so SCIM is needed too.
+
+A film that is already open in direct play does not stop when somebody loses access. Jellyfin serves it,
+and the plugin has no part in that.
