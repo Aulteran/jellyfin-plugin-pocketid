@@ -97,6 +97,63 @@ public class BasePathTests(ITestOutputHelper output) : SignInTest(output)
     }
 }
 
+/// <summary>Runs just before the plugin is taken away.</summary>
+[Trait("Lab", "ScimBeforeStop")]
+public class ScimBeforeStopTests(ITestOutputHelper output) : ScimTest(output)
+{
+    [Fact]
+    public async Task Two_closed_accounts_are_left_for_the_time_without_the_plugin()
+    {
+        var one = await CreatePersonAsync();
+        var two = await CreatePersonAsync();
+        await SyncTwiceAsync();
+        await ChangePersonAsync(one.Id, "disabled", true);
+        await ChangePersonAsync(two.Id, "disabled", true);
+        await SyncTwiceAsync();
+        await File.WriteAllTextAsync(StoppedFile, new JsonObject
+        {
+            ["one"] = one.Id, ["two"] = two.Id,
+            ["oneUser"] = Text((await FindUserAsync(one.Name))!["Id"]), ["twoUser"] = Text((await FindUserAsync(two.Name))!["Id"]),
+        }.ToJsonString());
+    }
+}
+
+/// <summary>Runs while Jellyfin is running without the plugin.</summary>
+[Trait("Lab", "ScimStopped")]
+public class ScimStoppedTests(ITestOutputHelper output) : SignInTest(output)
+{
+    [Fact]
+    public async Task An_administrator_changes_accounts_and_the_plugin_does_not_see_it()
+    {
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(
+            HttpMethod.Get, "/PocketId/admin/status", null, await Lab.JellyfinAdminTokenAsync()));
+        var people = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(Lab.Data, "run", "scim-stopped.json")))!;
+        await SetPolicyAsync(Text(people["oneUser"]), "IsDisabled", false);
+        await SetPolicyAsync(Text(people["oneUser"]), "IsDisabled", true);
+        await SetPolicyAsync(Text(people["twoUser"]), "EnableAllFolders", false);
+    }
+}
+
+/// <summary>Runs when the plugin is back.</summary>
+[Trait("Lab", "ScimAfterStop")]
+public class ScimAfterStopTests(ITestOutputHelper output) : ScimTest(output, keepLinks: true)
+{
+    [Fact]
+    public async Task What_was_disabled_by_hand_in_the_meantime_stays_disabled()
+    {
+        var people = JsonNode.Parse(await File.ReadAllTextAsync(StoppedFile))!;
+        var (one, two) = (Text(people["one"]), Text(people["two"]));
+        await SetMembersAsync(one, two);
+        await ChangePersonAsync(one, "disabled", false);
+        await ChangePersonAsync(two, "disabled", false);
+        await SyncTwiceAsync();
+        Assert.True(await IsDisabledAsync(Text(people["oneUser"])));
+        Assert.False(await IsDisabledAsync(Text(people["twoUser"])));
+        Assert.False((bool)(await GetUserAsync(Text(people["twoUser"])))["Policy"]!["EnableAllFolders"]!);
+        Evidence("plugin not running: enabled and disabled by hand stays disabled; only the libraries changed is enabled again, with the new libraries");
+    }
+}
+
 /// <summary>Runs last. Jellyfin logs every request address and everything the plugin says; see lab.py.</summary>
 [Trait("Lab", "Logs")]
 public partial class LogTests(ITestOutputHelper output) : LabTest(output)
@@ -115,7 +172,13 @@ public partial class LogTests(ITestOutputHelper output) : LabTest(output)
         Assert.Contains(lines, l => l.Contains("signed in with Pocket ID", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("Pocket ID sign-in refused", StringComparison.Ordinal));
 
-        // Neither of these stops a test by itself: the repair at start, and a failure nobody expected.
+        Assert.Contains(lines, l => l.Contains("/PocketId/scim/v2/Users", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("A new SCIM token was made", StringComparison.Ordinal));
+
+        // None of these stops a test by itself: the repair at start, and failures nobody expected.
+        Assert.DoesNotContain(lines, l => l.Contains("Could not finish taking access away", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("Could not look at accounts", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("A SCIM request failed", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("Could not tidy up", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("Pocket ID sign-in failed", StringComparison.Ordinal));
 

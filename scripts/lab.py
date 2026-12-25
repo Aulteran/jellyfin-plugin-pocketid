@@ -674,6 +674,13 @@ def load_plugin(lab, archive=None):
     health(lab)
 
 
+def unload_plugin(lab):
+    """Run Jellyfin without the plugin. Its data stays."""
+    stop_process(lab, "jellyfin")
+    remove_plugin(lab, plugin_folder(lab, "PocketId", package.read_meta()["version"]))
+    start_jellyfin(lab)
+
+
 def set_up_plugin(lab):
     """Give the plugin its settings, as an administrator would."""
     client = lab.credentials()["pocketId"]["client"]
@@ -683,6 +690,7 @@ def set_up_plugin(lab):
         "clientId": client["id"],
         "clientSecret": client["secret"],
         "groupName": "jellyfin-users",
+        "scimGroupId": lab.credentials()["pocketId"]["groupId"],
         "recoveryAdminId": lab.jellyfin_credentials()["users"]["recovery"]["id"],
     }, admin_token(lab))
     say("Set up the plugin.")
@@ -822,6 +830,12 @@ def rounds(lab):
         lab_tests(lab, "Probe")
         unload_probe(lab)
         lab_tests(lab, "ProbeRemoved")
+        lab_tests(lab, "Scim")
+        lab_tests(lab, "ScimBeforeStop")
+        unload_plugin(lab)
+        lab_tests(lab, "ScimStopped")
+        load_plugin(lab, archive)
+        lab_tests(lab, "ScimAfterStop")
         lab_tests(lab, "Logs")
         health(lab)
     finally:
