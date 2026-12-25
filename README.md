@@ -116,13 +116,13 @@ This is the planned v1 behaviour.
 <!-- ROADMAP: update the Status column as features ship -->
 | Feature | Target | Status |
 |---|---|---|
-| Browser sign-in with Pocket ID | v1 | In development |
-| Accounts created, disabled and re-enabled from one group | v1 | In development |
-| Sign-out everywhere when access is removed | v1 | In development |
-| Password modes and recovery admin | v1 | In development |
-| Quick Connect for TVs and apps, using Jellyfin's built-in feature | v1 | In development |
-| Library limits set by hand are kept | v1 | In development |
-| Admin page for links, conflicts and warnings | v1 | In development |
+| Browser sign-in with Pocket ID | v1 | Planned |
+| Accounts created, disabled and re-enabled from one group | v1 | Planned |
+| Sign-out everywhere when access is removed | v1 | Planned |
+| Password modes and recovery admin | v1 | Planned |
+| Quick Connect for TVs and apps, using Jellyfin's built-in feature | v1 | Planned |
+| Library limits set by hand are kept | v1 | Planned |
+| Admin page for links, conflicts and warnings | v1 | Planned |
 | First installable release | v1 | Not available yet |
 
 **Not planned for v1:** SAML, other identity providers, library or admin rights based on groups, profile pictures, or changes to Jellyfin's native apps.
