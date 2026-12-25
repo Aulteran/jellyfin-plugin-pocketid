@@ -4,8 +4,17 @@
 
 <p align="center">
   <strong>Add someone to a group and they can watch. Take them out and they can't.<br>
-  They sign in with a passkey, so there's no Jellyfin password to hand out or reset.</strong>
+  They sign in with a passkey, so new accounts need no Jellyfin password.</strong>
 </p>
+
+<!-- STATUS:START
+When v1 ships, update: this block, the "With v1" table, the "What v1 is being built to do"
+heading and its link in the menu, the "planned v1 behaviour" line, "Planned requirements",
+the "Status and roadmap" table, and the FAQ (install, TV). -->
+> [!IMPORTANT]
+> **Under construction. There is nothing to install yet.**
+> This page describes what version 1 is being built to do, not what works today.
+<!-- STATUS:END -->
 
 <p align="center">
   <a href="#why-youd-want-this">Why</a> ·
@@ -15,12 +24,6 @@
   <a href="#status-and-roadmap">Status</a> ·
   <a href="#faq">FAQ</a>
 </p>
-
-<!-- STATUS:START - update this block and the "Status and roadmap" table when v1 ships -->
-> [!IMPORTANT]
-> **Under construction. There is nothing to install yet.**
-> This page describes what version 1 is being built to do, not what works today.
-<!-- STATUS:END -->
 
 **Pocket ID for Jellyfin** is an unofficial, open-source plugin that connects two things you host yourself: [Jellyfin](https://jellyfin.org/), your media server, and [Pocket ID](https://pocket-id.org/), a sign-in service that uses passkeys. It is not affiliated with or endorsed by either project.
 
@@ -32,7 +35,7 @@ You run Jellyfin for family and friends. So you also run the help desk.
 |---|---|
 | Create each account by hand | Add the person to one Pocket ID group |
 | Invent a password and send it to them | They use a passkey: a fingerprint, a face or a device PIN |
-| Reset the password they forgot | There's no Jellyfin password for them to forget |
+| Reset the password they forgot | New accounts have no Jellyfin password to forget |
 | Remember to shut off old accounts | Remove them from the group |
 
 You decide who's in. The plugin does the account work.
@@ -117,6 +120,8 @@ This is the planned v1 behaviour.
 | Accounts created, disabled and re-enabled from one group | v1 | In development |
 | Sign-out everywhere when access is removed | v1 | In development |
 | Password modes and recovery admin | v1 | In development |
+| Quick Connect for TVs and apps, using Jellyfin's built-in feature | v1 | In development |
+| Library limits set by hand are kept | v1 | In development |
 | Admin page for links, conflicts and warnings | v1 | In development |
 | First installable release | v1 | Not available yet |
 
