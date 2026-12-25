@@ -341,6 +341,24 @@ public sealed class SignOutTests : HostTest
         Assert.Equal(1, Host.Issuer.KeyRequests);
     }
 
+    /// <summary>The library checks again what the plugin has checked itself before, so that a mistake in one is not enough.</summary>
+    [Fact]
+    public async Task The_check_of_the_signature_accepts_only_a_logout_token_for_this_client()
+    {
+        var keys = new JsonWebKeySet(Host.Issuer.Jwks).GetSigningKeys();
+        Task<bool> CheckAsync(string token) => LogoutTokenReader.IsSignedAsync(token, Host.Issuer.Issuer, Host.Issuer.ClientId, keys);
+        Assert.True(await CheckAsync(Host.Issuer.CreateLogoutToken("sid-1")));
+        Assert.False(await CheckAsync(Host.Issuer.CreateIdToken()));
+        foreach (var flaw in new[]
+        {
+            TokenFlaw.WrongType, TokenFlaw.WrongIssuer, TokenFlaw.WrongAudience, TokenFlaw.WrongSignature, TokenFlaw.NoSignature,
+            TokenFlaw.ClientSecretSignature, TokenFlaw.PublicKeyAsSecret,
+        })
+        {
+            Assert.False(await CheckAsync(Host.Issuer.CreateLogoutToken(flaw: flaw)), flaw.ToString());
+        }
+    }
+
     [Fact]
     public async Task A_new_key_is_found_and_unknown_ones_cost_little()
     {

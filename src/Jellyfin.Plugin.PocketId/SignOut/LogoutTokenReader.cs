@@ -75,18 +75,34 @@ public sealed class LogoutTokenReader(PocketIdClient pocketId, TimeProvider time
 
         // Nothing above is worth anything until the signature is checked. It covers what was read.
         var keys = await GetKeysAsync(settings, untrusted.Kid).ConfigureAwait(false);
-        var result = await handler.ValidateTokenAsync(token, new TokenValidationParameters
+        return await IsSignedAsync(token, keys.Issuer, settings.ClientId, keys.Keys).ConfigureAwait(false)
+            ? logout
+            : throw new LogoutRefusedException("wrong_signature");
+    }
+
+    /// <summary>
+    /// Checks the signature, and with the library the type, algorithm, issuer and audience once more, independently of
+    /// <see cref="CheckContent"/>. An ID token has the same signature, so the type matters most.
+    /// </summary>
+    /// <param name="token">The token.</param>
+    /// <param name="issuer">Pocket ID's name for itself.</param>
+    /// <param name="clientId">The client.</param>
+    /// <param name="keys">Pocket ID's keys.</param>
+    /// <returns>Whether Pocket ID made this logout token for this client.</returns>
+    internal static async Task<bool> IsSignedAsync(string token, string issuer, string clientId, IEnumerable<SecurityKey> keys)
+    {
+        var result = await new JsonWebTokenHandler { MapInboundClaims = false }.ValidateTokenAsync(token, new TokenValidationParameters
         {
-            ValidIssuer = keys.Issuer,
-            ValidAudience = settings.ClientId,
-            IssuerSigningKeys = keys.Keys,
+            ValidIssuer = issuer,
+            ValidAudience = clientId,
+            IssuerSigningKeys = keys,
             ValidAlgorithms = IdTokenValidator.Algorithms,
             ValidTypes = [TokenType],
             RequireSignedTokens = true,
             // Checked above, by the plugin's clock.
             ValidateLifetime = false,
         }).ConfigureAwait(false);
-        return result.IsValid ? logout : throw new LogoutRefusedException("wrong_signature");
+        return result.IsValid;
     }
 
     private static string? Text(JsonElement payload, string claim)
