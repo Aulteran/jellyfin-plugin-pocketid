@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Xunit.Abstractions;
 
@@ -358,6 +359,52 @@ public class ScimTests(ITestOutputHelper output) : ScimTest(output)
         Assert.Empty((await AdminAsync(HttpMethod.Get, "warnings"))!.AsArray());
         await browser.SignInAsync();
         Evidence("administrator removed: token 401, still enabled and administrator, warning stored, sign-in refused; back in the group: warning gone");
+    }
+
+    [Fact]
+    public async Task What_is_open_closes_when_access_is_lost()
+    {
+        var person = await CreatePersonAsync();
+        using var browser = await OpenBrowserAsync(person.Id);
+        var (_, token) = await browser.SignInAsync();
+        await SyncTwiceAsync();
+        var television = await QuickConnectAsync(token);
+        using var socket = new ClientWebSocket();
+        socket.Options.Proxy = null;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var address = $"{Lab.JellyfinUrl.Replace("http:", "ws:", StringComparison.Ordinal)}/socket?ApiKey={token}&deviceId={browser.DeviceId}";
+        await socket.ConnectAsync(new Uri(address), limit.Token);
+        var messages = 0;
+        var closed = Task.Run(async () =>
+        {
+            var buffer = new byte[4096];
+            try
+            {
+                while ((await socket.ReceiveAsync(buffer, limit.Token)).MessageType != WebSocketMessageType.Close)
+                {
+                    Interlocked.Increment(ref messages);
+                }
+            }
+            catch (WebSocketException)
+            {
+                // Jellyfin drops the connection.
+            }
+        });
+        while (Volatile.Read(ref messages) == 0)
+        {
+            await Task.Delay(50, limit.Token);
+        }
+
+        await SetMembersAsync();
+        Assert.False(closed.IsCompleted);
+        await SyncAsync();
+        await closed;
+        Assert.Equal(HttpStatusCode.Unauthorized, await TokenStatusAsync(token));
+        Assert.Equal(HttpStatusCode.Unauthorized, await TokenStatusAsync(television));
+        using var again = new ClientWebSocket();
+        again.Options.Proxy = null;
+        await Assert.ThrowsAsync<WebSocketException>(() => again.ConnectAsync(new Uri(address), limit.Token));
+        Evidence("access removed: the open web socket is closed and a new one is refused, and a TV let in with Quick Connect is signed out");
     }
 
     [Theory]

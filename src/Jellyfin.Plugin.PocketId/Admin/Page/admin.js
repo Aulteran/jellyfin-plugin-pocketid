@@ -338,6 +338,7 @@ export default function (view) {
             const unlink = button('Remove the link', () => run(unlink, async () => {
                 if (!await ask(`Remove the link of ${name}?`, [
                     element('p', 'The sessions that were started with Pocket ID end. The account stays as it is, with its settings and history.'),
+                    element('p', 'This does not shut the person out: TVs that were let in with Quick Connect and sessions with a password stay signed in, and leaving the group no longer closes the account. To shut them out, take them out of the group in Pocket ID first, or disable the account in Jellyfin.'),
                     element('p', 'While syncing is on and this person is in the group, they have to wait for you before they can sign in with Pocket ID again.')
                 ], 'Remove the link')) {
                     return null;

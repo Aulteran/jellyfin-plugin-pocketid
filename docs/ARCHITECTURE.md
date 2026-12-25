@@ -485,6 +485,11 @@ without it is not certain.
 **Not reached:** Pocket ID tells only clients that a person has signed in to. Someone who came by SCIM and only ever
 used a password gets no token. Their sessions end at the next sync.
 
+**What is under way.** Measured on Jellyfin 12.0 and 12.4 when a sync takes access away: an open web socket is closed at
+once and a new one is refused; a converted film stops at the next segment, and its encoder within about 20 seconds; a Quick Connect
+code that is waiting can no longer be confirmed. A film that is sent as it is (direct play) goes on to the end of the file, because
+Jellyfin looks at the token only when a request begins. Nothing in the plugin can stop that.
+
 **A TV that is being let in.** Jellyfin starts a Quick Connect session when it is confirmed, not when the TV asks for it. So it
 ends with the others, and the TV gets a token that does not work.
 
