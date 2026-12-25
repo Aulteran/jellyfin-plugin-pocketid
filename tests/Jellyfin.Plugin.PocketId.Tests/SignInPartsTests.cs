@@ -87,6 +87,19 @@ public sealed class SignInPartsTests
     }
 
     [Fact]
+    public void When_the_memory_of_used_sign_ins_is_full_there_is_no_new_one()
+    {
+        var requests = new SignInRequests(_clock);
+        PersonKey Person(int i) => new("https://id.example.com", $"person-{i}");
+        PendingSignIn New(string state) => new(new AuthorizationAttempt(state, "v", "n", _clock.GetUtcNow()), "/", null);
+        Assert.All(Enumerable.Range(0, 10_000), i => Assert.True(requests.TryUse(New($"s-{i}"), Person(i / 200))));
+        Assert.False(requests.TryUse(New("one more"), Person(100)));
+        Assert.False(requests.TryUse(New("s-0"), Person(100)));
+        _clock.Advance(SignInRequests.SignInLifetime);
+        Assert.True(requests.TryUse(New("one more"), Person(100)));
+    }
+
+    [Fact]
     public async Task Only_one_of_many_simultaneous_requests_gets_a_value()
     {
         var store = new PendingStore<string>(_clock, TimeSpan.FromMinutes(1), 10, 10);
