@@ -1,0 +1,103 @@
+# The lab
+
+The lab is a throwaway Jellyfin and Pocket ID on your own computer, for developing and testing the
+plugin. `scripts/lab.py` sets it up, runs it and deletes it. It never touches a real server.
+
+## Set it up
+
+You need Python 3.9 or later and `lsof`. Everything else goes in one folder of your choice, outside
+the repository. Nothing is installed system-wide.
+
+```sh
+export POCKETID_LAB=/path/to/lab      # or pass --lab /path/to/lab
+mkdir -p "$POCKETID_LAB/downloads"
+```
+
+Download these files into `downloads/`. The table is for macOS on Apple silicon, the only system the
+lab has been run on. For another system, take the matching files from the same places.
+
+| Tool | Address | Checksum |
+|---|---|---|
+| .NET SDK 10.0.405 | <https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz> | SHA-512, published by Microsoft in its [release metadata](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json) |
+| Pocket ID 3.4.0 | <https://github.com/pocket-id/pocket-id/releases/download/v3.4.0/pocket-id_darwin_arm64> | SHA-256, published in the release's [checksums.txt](https://github.com/pocket-id/pocket-id/releases/download/v3.4.0/checksums.txt) |
+| Jellyfin 12.0 | <https://repo.jellyfin.org/files/server/macos/stable/v12.0/arm64/jellyfin_12.0-arm64.tar.xz> | **None found** |
+| Jellyfin 12.4 (optional) | <https://repo.jellyfin.org/files/server/macos/stable/v12.4/arm64/jellyfin_12.4-arm64.tar.xz> | **None found** |
+| jellyfin-ffmpeg 7.1.4-3 | <https://repo.jellyfin.org/files/ffmpeg/macos/7.x/7.1.4-3/arm64/jellyfin-ffmpeg_7.1.4-3_portable_macarm64-gpl.tar.xz> | **None found** |
+
+We found no published checksum for the Jellyfin and ffmpeg files. `lab.py` compares them with the
+hashes this project recorded when it first downloaded them. That shows whether your file is the same
+as ours. It does not prove that either file is genuine.
+
+Unpack them so that these files exist:
+
+```sh
+cd "$POCKETID_LAB"
+mkdir -p dotnet jellyfin-12.0 ffmpeg pocket-id
+tar -xzf downloads/dotnet-sdk-10.0.405-osx-arm64.tar.gz -C dotnet              # dotnet/dotnet
+tar -xJf downloads/jellyfin_12.0-arm64.tar.xz -C jellyfin-12.0                 # jellyfin-12.0/jellyfin/jellyfin
+tar -xJf downloads/jellyfin-ffmpeg_7.1.4-3_portable_macarm64-gpl.tar.xz -C ffmpeg    # ffmpeg/ffmpeg
+cp downloads/pocket-id_darwin_arm64 pocket-id/pocket-id && chmod +x pocket-id/pocket-id
+```
+
+Then, in the repository, check the files and hashes:
+
+```sh
+python3 scripts/lab.py check-tools
+```
+
+## Use it
+
+```sh
+python3 scripts/lab.py all       # everything, from a clean start; leaves the servers running
+python3 scripts/lab.py stop
+```
+
+`all` builds and packages the plugin, deletes the old lab data, starts both servers, fills them,
+installs the plugin, restarts Jellyfin and checks that the plugin is active.
+
+| Command | What it does |
+|---|---|
+| `all` | See above |
+| `verify` | `all`, then every test including the [assumption probes](ASSUMPTIONS.md), then `stop` |
+| `start`, `stop`, `status` | Start, stop or list the two servers |
+| `reset` | Delete the lab's data. Refuses while a server runs |
+| `seed` | Finish the setup of both servers and create the test data |
+| `build` | Build the plugin and write `artifacts/pocketid_<version>.zip` |
+| `load-plugin` | Build, replace the plugin in Jellyfin, restart Jellyfin, check health |
+| `load-probe`, `unload-probe` | Add or remove the test-only probe plugin |
+| `health` | Check both servers and that Jellyfin lists the plugin as active |
+| `check-tools` | Check the downloads |
+| `dotnet ...` | Run the lab's .NET SDK, for example `lab.py dotnet build` |
+
+Options go before the command. `--jellyfin 12.4` picks another Jellyfin; each version has its own
+data. Jellyfin uses port 18096 and Pocket ID ports 18411 and 18414. Change them with
+`POCKETID_LAB_JELLYFIN_PORT`, `POCKETID_LAB_POCKETID_PORT` and `POCKETID_LAB_CLUSTER_PORT`, then
+`reset`, because the addresses are stored in the data.
+
+## What is in it
+
+All of this is in `$POCKETID_LAB/data`:
+
+- `credentials.json`: every generated password, key and ID, readable only by you. New on every reset.
+- `jellyfin-<version>/`, `pocket-id/`: the servers' own data.
+- `media/`: two films and one episode, five seconds of test pattern each, made by the lab's ffmpeg.
+- `run/`: process records and the servers' console output.
+
+| Server | Seeded with |
+|---|---|
+| Jellyfin | `lab-admin` and `lab-recovery` (administrators), `lab-viewer` and `lab-local` (ordinary); libraries Movies and Shows |
+| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback` |
+
+The seeded client has no SCIM or back-channel logout address yet, because the plugin does not have
+those endpoints yet.
+
+## Safety
+
+- After every start the script asks `lsof` which addresses the servers listen on. If any is not
+  localhost, it stops the server and fails.
+- The servers get a proxy setting that leads nowhere, so their web requests to other computers fail.
+  Jellyfin logs one failed attempt to read its plugin catalogue at first start. That is expected.
+- `stop` uses the recorded process ID, and only if the start time and command still match.
+- `reset` deletes only `$POCKETID_LAB/data`, and only if this script created it and it is not a link.
+- The script refuses a lab folder inside the repository.
+- .NET and NuGet keep their files in the lab folder too.
