@@ -37,7 +37,7 @@ def read_package(archive):
         raise PackageError("meta.json in the package is not the one of this source. Build the package again.")
     # The product version in the DLL: the version, a plus sign and the commit.
     if f"{version}+".encode() not in plugin:
-        raise PackageError(f"{package.NAME}.dll in the package does not have version {version}.")
+        raise PackageError(f"{package.NAME}.dll in the package does not have version {version} and a commit. Build it in a clone of the repository.")
     return json.loads(meta)
 
 
