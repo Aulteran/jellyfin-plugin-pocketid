@@ -123,9 +123,10 @@ This is the planned v1 behaviour.
 | Quick Connect for TVs and apps, using Jellyfin's built-in feature | v1 | Planned |
 | Library limits set by hand are kept | v1 | Planned |
 | Admin page for links, conflicts and warnings | v1 | Planned |
+| Profile pictures copied from Pocket ID at sign-in, keeping any set by hand | v1 | Planned |
 | First installable release | v1 | Not available yet |
 
-**Not planned for v1:** SAML, other identity providers, library or admin rights based on groups, profile pictures, or changes to Jellyfin's native apps.
+**Not planned for v1:** SAML, other identity providers, library or admin rights based on groups, or changes to Jellyfin's native apps.
 
 Want to know when it ships? Choose **Watch → Custom → Releases** at the top of this repository.
 
