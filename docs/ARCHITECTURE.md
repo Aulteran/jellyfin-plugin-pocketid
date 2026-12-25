@@ -580,7 +580,8 @@ Each is shown in [Assumptions](ASSUMPTIONS.md).
 
 `python3 scripts/lab.py build` writes `artifacts/pocketid_<version>.zip`, with an MD5 file because
 Jellyfin's plugin catalogue uses MD5. The zip has the DLLs listed in `meta.json`, `meta.json`, the
-licence and the third-party notices. Building the same commit again gives the same zip.
+licence and the third-party notices. Building the same commit again with the same .NET SDK gives the same zip,
+if the clone has the same `origin` address, because the compiler puts that into the debugging information.
 
 - Jellyfin supplies its own DLLs and ASP.NET Core. They are not copied: the project reference
   excludes them, and a lab test compares the package with the server folders.

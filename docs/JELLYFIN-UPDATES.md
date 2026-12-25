@@ -42,12 +42,15 @@ Use another computer or another container, with its own folders. It must never w
 
 If you use a copy, change this **before** anybody uses the test server:
 
-- **Keep it to yourself.** Do not make it reachable from the internet.
+- **Keep it to yourself.** Do not make it reachable from the internet. It still needs **its own HTTPS address**, such as `https://jellyfin-test.example.com`, that you and
+  Pocket ID can reach at home. See [Before you begin](SETUP.md#before-you-begin).
 - **Give media read-only.** Then the test server cannot delete or rename anything.
 - **Think of the other plugins.** One that sends messages, or tells another service what somebody watched, does so from the copy too. Disable those.
 - **Make its own client in Pocket ID.** The copy has the main server's client, addresses and secrets. Follow
   [Setting it up](SETUP.md), steps 2 to 4 and 6, for a second client, such as `Jellyfin test`, with the same group. Enter the test server's own
   address, the new client's ID and secret, and make a **new SCIM token** on the test server. The people stay linked, because Pocket ID's address is the same.
+- **Correct the button on the login page.** It still leads to the **main** server, so you would test the wrong one without noticing. On the plugin's page, under **Button on the login page**,
+  click **Correct the address**. After signing in, look at the address in the browser: it must be the test server's.
 
 In Pocket ID, add a person only for testing to the group. In the checks below you take access away from this person. The main server hears of it too,
 and it must not be somebody who is watching a film there.
@@ -138,7 +141,8 @@ Then do what is [checked by hand](TESTING.md#checked-by-hand) in a browser.
 ## 4. Update the test server and check it
 
 1. [Back up](#back-up) the test server.
-2. If the plugin needs a new version for the new Jellyfin, [update the plugin](INSTALL.md#update-it) **first**.
+2. If the plugin needs a new version for the new Jellyfin, [update the plugin](INSTALL.md#update-it) **first**, and see that it works. The exception is a version of the plugin that does not
+   support your old Jellyfin any more, which the changelog says under "What you need". Then stop Jellyfin once, and replace both before you start it again.
 3. Update Jellyfin the way you will update the main server. In a container, that means the image with exactly the new version, not `latest`.
 4. The first start can take much longer than usual, because Jellyfin converts its database. **Do not interrupt it.** Follow the log, and wait until the login page is there.
 5. Go through this list:
@@ -177,7 +181,7 @@ until the plugin is fixed, or [remove the plugin](UNINSTALL.md) for the time bei
 
 1. **Tell the owner** what you tested, what you found and how long it will take. **Go on only after a yes.** Choose a time when nobody is watching.
 2. **[Back up](#back-up)**, and check that the copy is there and has the size that you expect.
-3. If the plugin needs a new version, [update the plugin](INSTALL.md#update-it) first and check that people can sign in.
+3. If the plugin needs a new version, update it in the same order as on the test server: first, and check that people can sign in, or together with Jellyfin if it does not support the old one.
 4. Update Jellyfin to **exactly the version that you tested**.
 5. Do the short list: the plugin is active; sign in with Pocket ID; the recovery administrator can sign in with the password; **Sync now** reports no error; a film plays; the other
    plugins are active; no `[FTL]` in the log.
@@ -244,9 +248,11 @@ In the lab, on macOS with Apple silicon, with Pocket ID 3.4.0 and version 1.0.0 
 | Then used on 12.4 | Signing in with Pocket ID, SCIM with the token from before, signing out of one browser and everywhere, all password settings, playing a film as it is and converted, and a library scan. **All worked** |
 | Log | No fatal error. The only errors were refused passwords, as intended |
 | Going back | The backup in the same place with 12.0: everything as before the update. Somebody who had got access back since the backup was closed again until **Sync now** |
-| Going back without the backup | 12.0 started on the converted data, and everything that we compared was the same. Do not rely on it |
+| Going back without the backup | 12.0 started on the converted data, and everything that we compared was the same. Signing in with Pocket ID was not tried. Do not rely on it |
 | A second Pocket ID client for the same data (step 2) | Everybody stayed linked. Signing in and SCIM worked |
 | Built against the packages of 12.4.0 | No errors or warnings, all unit tests and all lab tests on 12.4 passed, after the four changes in step 3. Nobody gets this build |
+
+`update-test` did these steps, and nobody clicked through them on a server.
 
 What the rehearsal changed in these steps: the note that a copy without `.git` cannot be packaged, the warning about going back without a backup, and that a plugin which failed once must be
 unpacked again into an empty folder (in [Installing](INSTALL.md#if-it-does-not-work)).

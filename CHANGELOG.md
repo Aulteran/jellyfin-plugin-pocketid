@@ -35,5 +35,6 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
   about five minutes after your change, or at once with **Sync now**.
 - A linked Jellyfin administrator who loses access is signed out but not disabled, and the plugin's page warns you.
 - A film that is already open in direct play does not stop when somebody loses access.
+- API keys belong to the server and not to a person. When an administrator leaves, delete the keys that they may know.
 - The plugin cannot add a button to Jellyfin's TV and phone apps. They need Quick Connect.
 - It works with one Pocket ID and one group. Libraries and administrator rights are not taken from Pocket ID.
