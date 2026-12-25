@@ -46,6 +46,10 @@ public sealed record AuthorizationAttempt(string State, string Verifier, string 
 public sealed class PocketIdClient : IDisposable
 {
     private static readonly TimeSpan DiscoveryLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>The shortest time until it asks again after Pocket ID gave no usable answer.</summary>
+    private static readonly TimeSpan DiscoveryPause = TimeSpan.FromSeconds(5);
+
     private static readonly string[] KnownOAuthErrors =
     [
         "invalid_client", "invalid_grant", "invalid_request", "invalid_scope", "unauthorized_client",
@@ -62,7 +66,7 @@ public sealed class PocketIdClient : IDisposable
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
     };
 
-    private (PocketIdSettings Settings, DateTimeOffset Expires, Task<OidcClient> Client)? _cached;
+    private (PocketIdSettings Settings, DateTimeOffset LoadedAt, Task<OidcClient> Client)? _cached;
 
     /// <summary>Initializes a new instance of the <see cref="PocketIdClient"/> class.</summary>
     /// <param name="time">The clock.</param>
@@ -74,7 +78,7 @@ public sealed class PocketIdClient : IDisposable
     /// <exception cref="PocketIdSignInException">Pocket ID cannot be used.</exception>
     public async Task<(string Address, AuthorizationAttempt Attempt)> StartAsync(PocketIdSettings settings)
     {
-        var client = await GetStartClientAsync(settings).ConfigureAwait(false);
+        var client = await GetClientAsync(settings).ConfigureAwait(false);
         var nonce = Secrets.New();
         var state = await client.PrepareLoginAsync(new Parameters { { "nonce", nonce } }).ConfigureAwait(false);
         return state.IsError
@@ -97,15 +101,14 @@ public sealed class PocketIdClient : IDisposable
         LoginResult result;
         try
         {
-            // A new client reads Pocket ID's current keys, so a changed key needs no restart.
+            var client = await GetClientAsync(settings).ConfigureAwait(false);
             var state = new AuthorizeState
             {
                 State = attempt.State,
                 CodeVerifier = attempt.Verifier,
                 RedirectUri = CallbackUrl(settings),
             };
-            result = await CreateClient(settings, refresh: true)
-                .ProcessResponseAsync(query, state, null, cancellationToken).ConfigureAwait(false);
+            result = await client.ProcessResponseAsync(query, state, null, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not PocketIdSignInException)
         {
@@ -183,18 +186,19 @@ public sealed class PocketIdClient : IDisposable
         ?? "token_response_refused";
 
     /// <summary>
-    /// Anyone can ask for a sign-in, so a start must not cost Pocket ID a request each time. All callers
-    /// share one client, and one attempt to load Pocket ID's settings.
+    /// Anyone can start a sign-in and send a made-up answer, so neither may cost Pocket ID a request for its settings and keys
+    /// each time. All callers share one client, and one attempt to load them.
     /// </summary>
-    private async Task<OidcClient> GetStartClientAsync(PocketIdSettings settings)
+    private async Task<OidcClient> GetClientAsync(PocketIdSettings settings)
     {
         Task<OidcClient> client;
         lock (_lock)
         {
-            if (_cached is not { } cached || cached.Settings != settings || cached.Expires <= _time.GetUtcNow()
-                || cached.Client.IsFaulted)
+            var now = _time.GetUtcNow();
+            if (_cached is not { } cached || cached.Settings != settings
+                || cached.LoadedAt + (cached.Client.IsFaulted ? DiscoveryPause : DiscoveryLifetime) <= now)
             {
-                cached = (settings, _time.GetUtcNow() + DiscoveryLifetime, LoadAsync(settings));
+                cached = (settings, now, LoadAsync(settings));
                 _cached = cached;
             }
 
@@ -213,13 +217,26 @@ public sealed class PocketIdClient : IDisposable
 
     private async Task<OidcClient> LoadAsync(PocketIdSettings settings)
     {
-        var client = CreateClient(settings, refresh: false);
+        var client = CreateClient(settings);
         // The first request loads the settings; its result is not used.
         await client.PrepareLoginAsync().ConfigureAwait(false);
         return client;
     }
 
-    private OidcClient CreateClient(PocketIdSettings settings, bool refresh) => new(new OidcClientOptions
+    /// <summary>Loads the settings and keys again at once, so a changed key needs no restart.</summary>
+    private async Task<ProviderInformation> ReloadAsync(PocketIdSettings settings)
+    {
+        var client = LoadAsync(settings);
+        var provider = (await client.ConfigureAwait(false)).Options.ProviderInformation;
+        lock (_lock)
+        {
+            _cached = (settings, _time.GetUtcNow(), client);
+        }
+
+        return provider;
+    }
+
+    private OidcClient CreateClient(PocketIdSettings settings) => new(new OidcClientOptions
     {
         // OidcClient writes codes and claims to its log, so it keeps the default logger, which writes nothing.
         Authority = settings.IssuerUrl,
@@ -229,10 +246,12 @@ public sealed class PocketIdClient : IDisposable
         Scope = "openid profile groups",
         StateLength = 32,
         LoadProfile = false,
-        RefreshDiscoveryDocumentForLogin = refresh,
+        RefreshDiscoveryDocumentForLogin = false,
         // It would let anyone make Pocket ID store a request without signing in.
         DisablePushedAuthorization = true,
-        IdentityTokenValidator = new IdTokenValidator(),
+        IdentityTokenValidator = new IdTokenValidator(() => ReloadAsync(settings)),
+        // The validator does it.
+        RefreshDiscoveryOnSignatureFailure = false,
         HttpClientFactory = _ => CreateHttpClient(),
     });
 }

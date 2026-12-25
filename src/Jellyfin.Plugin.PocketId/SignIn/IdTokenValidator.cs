@@ -10,10 +10,10 @@ namespace Jellyfin.Plugin.PocketId.SignIn;
 /// Checks signature, algorithm, type, issuer, audience and lifetime of an ID token. OidcClient checks
 /// none of the signature by itself. The nonce is compared in <see cref="PocketIdClient"/>.
 /// </summary>
-public sealed class IdTokenValidator : IIdentityTokenValidator
+/// <param name="reload">Loads Pocket ID's published settings and keys again.</param>
+public sealed class IdTokenValidator(Func<Task<ProviderInformation>> reload) : IIdentityTokenValidator
 {
-    /// <summary>OidcClient fetches the keys again and retries once when it sees exactly this.</summary>
-    private const string RetryWithNewKeys = "invalid_signature";
+    private const string WrongSignature = "invalid_signature";
 
     /// <summary>
     /// Pocket ID lets every client choose its algorithm. These are all public-key algorithms that the
@@ -30,12 +30,22 @@ public sealed class IdTokenValidator : IIdentityTokenValidator
     internal static IReadOnlyList<string> Errors { get; } =
     [
         "id_token_malformed", "id_token_algorithm_not_supported", "id_token_wrong_issuer", "id_token_wrong_audience",
-        "id_token_expired", "id_token_wrong_type", RetryWithNewKeys, "id_token_invalid",
+        "id_token_expired", "id_token_wrong_type", WrongSignature, "id_token_invalid",
     ];
 
     /// <inheritdoc />
     public async Task<IdentityTokenValidationResult> ValidateAsync(
         string identityToken, OidcClientOptions options, CancellationToken cancellationToken = default)
+    {
+        var result = await CheckAsync(identityToken, options.ProviderInformation, options.ClientId).ConfigureAwait(false);
+
+        // Pocket ID can have a new key since its keys were loaded. The token came from Pocket ID itself, so nobody else can cause this.
+        return result.Error == WrongSignature
+            ? await CheckAsync(identityToken, await reload().ConfigureAwait(false), options.ClientId).ConfigureAwait(false)
+            : result;
+    }
+
+    private static async Task<IdentityTokenValidationResult> CheckAsync(string identityToken, ProviderInformation provider, string clientId)
     {
         var handler = new JsonWebTokenHandler { MapInboundClaims = false };
         if (!handler.CanReadToken(identityToken))
@@ -58,11 +68,10 @@ public sealed class IdTokenValidator : IIdentityTokenValidator
             return Fail("id_token_algorithm_not_supported");
         }
 
-        var provider = options.ProviderInformation;
         var result = await handler.ValidateTokenAsync(identityToken, new TokenValidationParameters
         {
             ValidIssuer = provider.IssuerName,
-            ValidAudience = options.ClientId,
+            ValidAudience = clientId,
             IssuerSigningKeys = new JsonWebKeySet(provider.KeySet.RawData!).GetSigningKeys(),
             ValidAlgorithms = Algorithms,
             ValidTypes = ["JWT"],
@@ -74,8 +83,8 @@ public sealed class IdTokenValidator : IIdentityTokenValidator
         {
             return Fail(result.Exception switch
             {
-                SecurityTokenSignatureKeyNotFoundException => RetryWithNewKeys,
-                SecurityTokenInvalidSignatureException => RetryWithNewKeys,
+                SecurityTokenSignatureKeyNotFoundException => WrongSignature,
+                SecurityTokenInvalidSignatureException => WrongSignature,
                 SecurityTokenInvalidIssuerException => "id_token_wrong_issuer",
                 SecurityTokenInvalidAudienceException => "id_token_wrong_audience",
                 SecurityTokenInvalidLifetimeException or SecurityTokenExpiredException
@@ -88,7 +97,7 @@ public sealed class IdTokenValidator : IIdentityTokenValidator
         // A token for several audiences must say that it was made for this client.
         var token = (JsonWebToken)result.SecurityToken;
         var party = token.TryGetClaim("azp", out var azp) ? azp.Value : null;
-        if (party is null ? token.Audiences.Count() != 1 : party != options.ClientId)
+        if (party is null ? token.Audiences.Count() != 1 : party != clientId)
         {
             return Fail("id_token_wrong_audience");
         }

@@ -99,6 +99,10 @@ Things that are easy to break:
   characters, so that each stays below the 4 KB that browsers allow and all together below what proxies usually allow.
 - **Tickets and requests to link** are in memory (`PendingStore`), and only for people who have proved who they are.
   Whoever has more than 20 loses their own oldest one.
+- **Requests that anybody can cause.** Pocket ID's settings and keys are loaded once in 10 minutes for all sign-ins together, and after
+  a failure not again for 5 seconds. They are also loaded again when an ID token has an unknown key, which only Pocket ID itself can bring about,
+  so a changed key needs no restart. A made-up answer still costs Pocket ID one refused request for a token.
+- **The log** gets one line a minute for each reason why a sign-in was refused, so nobody can fill it or hide another reason.
 - **Pushed authorization requests** are off, because they would let anyone make Pocket ID store data.
   The Pocket ID client must not require them.
 - **One host.** Pocket ID's published addresses must be on the issuer's host. A setup where the token

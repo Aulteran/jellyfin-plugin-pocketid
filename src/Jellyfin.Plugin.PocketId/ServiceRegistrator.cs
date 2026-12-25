@@ -39,6 +39,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
     {
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<SignInRequests>();
+        services.AddSingleton<SignInLogLimit>();
         services.AddSingleton<PocketIdClient>();
         services.AddSingleton<AccountService>();
         services.AddSingleton<LogoutTokenReader>();

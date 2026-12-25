@@ -17,6 +17,7 @@ namespace Jellyfin.Plugin.PocketId.SignIn;
 /// <param name="pocketId">Pocket ID.</param>
 /// <param name="accounts">The accounts.</param>
 /// <param name="pictures">The pictures to copy.</param>
+/// <param name="log">Limits what refused requests write to the log.</param>
 /// <param name="logger">The logger.</param>
 [Route("PocketId")]
 [SecureResponse]
@@ -26,6 +27,7 @@ public sealed class SignInController(
     PocketIdClient pocketId,
     AccountService accounts,
     PictureCopier pictures,
+    SignInLogLimit log,
     ILogger<SignInController> logger) : ControllerBase
 {
     /// <summary>Sends the browser to Pocket ID.</summary>
@@ -241,12 +243,51 @@ public sealed class SignInController(
         if (Refusal.From(exception) is { } refusal)
         {
             // The messages of these exceptions are fixed words of ours.
-            Log.Refused(logger, exception.Message);
+            if (log.IsFirst(exception.Message))
+            {
+                Log.Refused(logger, exception.Message);
+            }
+
             return refusal;
         }
 
-        Log.Failed(logger, exception);
+        if (log.IsFirst(exception.GetType().FullName!))
+        {
+            Log.Failed(logger, exception);
+        }
+
         return Refusal.Failed;
+    }
+}
+
+/// <summary>
+/// Anyone can send wrong requests, so each reason is written to the log at most once a minute. The reasons are counted one by one,
+/// so nobody can hide another one.
+/// </summary>
+/// <param name="time">The clock.</param>
+public sealed class SignInLogLimit(TimeProvider time)
+{
+    private static readonly TimeSpan QuietTime = TimeSpan.FromMinutes(1);
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, DateTimeOffset> _loggedAt = [];
+
+    /// <summary>Says whether to write a line now.</summary>
+    /// <param name="reason">A fixed word, never text from a request. There are only a few, so they need no limit.</param>
+    /// <returns>Whether there was none for this reason in the last minute.</returns>
+    internal bool IsFirst(string reason)
+    {
+        lock (_lock)
+        {
+            var now = time.GetUtcNow();
+            if (_loggedAt.TryGetValue(reason, out var last) && last + QuietTime > now)
+            {
+                return false;
+            }
+
+            _loggedAt[reason] = now;
+            return true;
+        }
     }
 }
 

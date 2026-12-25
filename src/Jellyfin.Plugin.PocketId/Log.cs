@@ -24,7 +24,7 @@ internal static partial class Log
     [LoggerMessage(10, LogLevel.Information, "Jellyfin user {UserId} signed in with Pocket ID")]
     public static partial void SignedIn(ILogger logger, Guid userId);
 
-    [LoggerMessage(11, LogLevel.Warning, "Pocket ID sign-in refused: {Reason}")]
+    [LoggerMessage(11, LogLevel.Warning, "Pocket ID sign-in refused: {Reason} (at most one line a minute for each reason)")]
     public static partial void Refused(ILogger logger, string reason);
 
     [LoggerMessage(12, LogLevel.Error, "Pocket ID sign-in failed")]

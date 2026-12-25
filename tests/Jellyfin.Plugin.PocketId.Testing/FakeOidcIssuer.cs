@@ -27,6 +27,7 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
     private string _keyId = NewId();
     private int _discoveryRequests;
     private int _keyRequests;
+    private int _failedRequests;
 
     private FakeOidcIssuer(WebApplication app) => _app = app;
 
@@ -71,6 +72,9 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
 
     /// <summary>Gets the number of times the keys were asked for.</summary>
     public int KeyRequests => _keyRequests;
+
+    /// <summary>Gets the number of requests while it was down.</summary>
+    public int FailedRequests => _failedRequests;
 
     /// <summary>Gets or sets a value indicating whether every request gets an error.</summary>
     public bool IsDown { get; set; }
@@ -316,6 +320,7 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
                 return next(context);
             }
 
+            Interlocked.Increment(ref _failedRequests);
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             return Task.CompletedTask;
         });

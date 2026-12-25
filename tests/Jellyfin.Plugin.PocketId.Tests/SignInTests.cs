@@ -151,6 +151,76 @@ public sealed class SignInTests : HostTest
     }
 
     [Fact]
+    public async Task Callbacks_of_strangers_do_not_make_the_server_ask_for_settings_and_keys_again()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            var callback = (await Browser.AuthorizeAsync()).Replace("code=", "code=0", StringComparison.Ordinal);
+            await AssertRefusedAsync(await Browser.GetAsync(callback), HttpStatusCode.Forbidden, NotTrusted);
+        }
+
+        await Browser.SignInAsync();
+        Assert.Equal((1, 1), (Host.Issuer.DiscoveryRequests, Host.Issuer.KeyRequests));
+
+        // A new key is needed only when Pocket ID itself has sent a token that it signed.
+        Host.Issuer.RotateKey();
+        await Browser.SignInAsync();
+        await Browser.SignInAsync();
+        Assert.Equal((2, 2), (Host.Issuer.DiscoveryRequests, Host.Issuer.KeyRequests));
+
+        Host.Clock.Advance(TimeSpan.FromMinutes(10));
+        await Browser.SignInAsync();
+        Assert.Equal((3, 3), (Host.Issuer.DiscoveryRequests, Host.Issuer.KeyRequests));
+    }
+
+    [Fact]
+    public async Task While_the_issuer_is_down_strangers_cannot_make_the_server_ask_all_the_time()
+    {
+        Host.Issuer.IsDown = true;
+        for (var i = 0; i < 20; i++)
+        {
+            await AssertRefusedAsync(
+                await Browser.GetAsync($"{Host.PublicUrl}/PocketId/start"), HttpStatusCode.BadGateway, "Pocket ID is not available");
+        }
+
+        Assert.Equal(1, Host.Issuer.FailedRequests);
+        Host.Issuer.IsDown = false;
+        Host.Clock.Advance(TimeSpan.FromSeconds(5));
+        await Browser.SignInAsync();
+    }
+
+    [Fact]
+    public async Task A_stranger_cannot_fill_the_log()
+    {
+        async Task FailAsync(Func<string, string> change)
+        {
+            using var response = await Browser.GetAsync(change(await Browser.AuthorizeAsync()));
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        int Lines(string text) => Host.Log.Text.Split('\n').Count(l => l.Contains(text, StringComparison.Ordinal));
+        for (var i = 0; i < 20; i++)
+        {
+            await FailAsync(c => c.Replace("code=", "code=0", StringComparison.Ordinal));
+        }
+
+        // Another reason is not hidden by that.
+        await FailAsync(c => c + "&iss=https%3A%2F%2Fid.example.org");
+        Assert.Equal((1, 1, 2), (Lines("refused: invalid_grant "), Lines("refused: callback_wrong_issuer "), Lines("sign-in refused")));
+        Host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await FailAsync(c => c.Replace("code=", "code=0", StringComparison.Ordinal));
+        Assert.Equal(2, Lines("refused: invalid_grant "));
+
+        Host.Jellyfin.Before = _ => throw new InvalidOperationException("detail for the log");
+        for (var i = 0; i < 3; i++)
+        {
+            (await Browser.GetAsync(await Browser.AuthorizeAsync())).Dispose();
+        }
+
+        Assert.Equal(1, Lines("sign-in failed"));
+    }
+
+    [Fact]
     public async Task An_issuer_that_does_not_answer_gives_a_page_and_works_again_later()
     {
         var good = Host.Store.Current.Settings!;
