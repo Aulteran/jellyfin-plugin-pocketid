@@ -156,7 +156,7 @@ The next sync is five minutes after your last change in Pocket ID, or at once if
 Pocket ID has a picture for everybody: people who have not chosen one get their initials. A picture that somebody
 sets in Jellyfin stays, and one that they delete there stays away until they change it in Pocket ID.
 
-Three limits you should know:
+Four limits you should know:
 
 - **Many people at once.** If about eight people or more lose access in one change, Pocket ID 3.4.0 does not
   tell Jellyfin about all of them at once. The others are signed out at the next sync. Click **Sync now** after
@@ -166,6 +166,10 @@ Three limits you should know:
 - **Jellyfin administrators.** A linked administrator who loses access is signed out but not disabled, so that
   you cannot lock yourself out. The plugin's page shows a warning. Until you act, they can still use a password
   if it is allowed.
+- **API keys.** The keys under Dashboard, **API Keys**, belong to the server and not to a person, and each can do everything
+  that an administrator can. Whoever made or saw one can go on using it after they have lost access or are no longer an
+  administrator, until somebody deletes the key. When an administrator leaves, delete the keys they may know, and make
+  new ones for the apps that need one.
 
 An account that you disabled by hand in Jellyfin stays disabled, whatever Pocket ID says.
 

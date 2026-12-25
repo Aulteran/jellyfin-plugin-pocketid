@@ -47,6 +47,12 @@ about it at once.
 | "Account disabled" | Somebody disabled the account in Jellyfin, or Jellyfin did after too many wrong passwords. The plugin does not undo that. Enable it on the user's page |
 | "No access" | They are not in the group in Pocket ID |
 
+## An administrator has left, or somebody had access who should not
+
+Disabling the account and signing it out is not enough. Under Dashboard, **API Keys**, delete every key that this person
+made or may have seen. A key belongs to the server and not to a person, so it keeps working until somebody deletes it.
+Also look for accounts, administrators and plugins that you do not know.
+
 ## Back up
 
 Jellyfin's own backup (Dashboard, **Backups**) **does not contain the plugin's data**. Back up both:
