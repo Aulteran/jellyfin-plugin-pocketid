@@ -46,8 +46,13 @@ plain text, because Jellyfin has no protected storage for plugins.
   power cut may lose the last change but not damage the file.
 - `StateStore` refuses everything if the file is damaged, unreadable, from a newer version, or gone
   while the backup is still there. Sign-in then answers 503 and `GET /PocketId/admin/status` says why.
-  It never starts empty. To repair it, stop Jellyfin, look at both files, and copy the backup over the
+  To repair it, stop Jellyfin, look at both files, and copy the backup over the
   file, or move both away to start again without links.
+- **It starts empty only if there is certainly no file and no backup.** A folder that may not be read, a link that leads to
+  nothing and a folder in place of the file are `Unreadable`. `File.Exists` says no to all of these, so it is not used.
+- **It never overwrites what it does not know.** Before each change it compares the file with what it last read or wrote. If the file was changed,
+  replaced or taken away while Jellyfin was running, or one appeared, the condition becomes `ChangedOutside` until a restart.
+  If the file just cannot be read at that moment, only this change fails.
 - A new field needs a default, or a new `SchemaVersion` with a conversion. Unknown fields are damage.
   Version 2 added SCIM, version 3 the password setting and version 4 the pictures. An older file is converted when it is read; an
   older plugin refuses a newer file.

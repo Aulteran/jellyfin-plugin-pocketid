@@ -86,6 +86,15 @@ old one is lost. Then:
 - Accounts that were disabled stay disabled. Enable those of people who have access.
 - If passwords were refused, they still are. Save the passwords setting once to correct that.
 
+**"Cannot be read":** the data may be fine, but Jellyfin cannot get at it. Check that the disk with the folder
+`pocketid` is there, that the folder and its files belong to the user that Jellyfin runs as, and that a link does not
+lead to nothing. Then restart Jellyfin. Do not delete anything.
+
+**"Changed, replaced or taken away while Jellyfin was running":** for example, its disk was away for a moment, or
+somebody put a copy back without stopping Jellyfin. Check that the right files are in the folder `pocketid`, and
+restart Jellyfin. The plugin uses what is there then. If the folder is empty at that start, the plugin starts again with
+empty data.
+
 **"Written by a newer version":** you went back to an older version of the plugin. Install the newer one again,
 or use a backup from before the update.
 

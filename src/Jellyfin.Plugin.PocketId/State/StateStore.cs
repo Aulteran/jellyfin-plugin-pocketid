@@ -17,8 +17,11 @@ public enum StoreCondition
     /// <summary>A newer version of the plugin wrote the file.</summary>
     NewerVersion,
 
-    /// <summary>The file exists but could not be read.</summary>
+    /// <summary>The file could not be read, or it is not certain that there is none.</summary>
     Unreadable,
+
+    /// <summary>While Jellyfin was running, somebody else changed the file, took it away or put one there.</summary>
+    ChangedOutside,
 }
 
 /// <summary>The stored state cannot be used, so nothing that depends on it may go on.</summary>
@@ -44,7 +47,12 @@ public sealed class StateStore
     private readonly Lock _lock = new();
     private readonly string _file;
     private readonly string _backup;
+    private readonly ILogger _logger;
+    private volatile StoreCondition _condition;
     private volatile PocketIdState _state = PocketIdState.Empty;
+
+    // What the file holds as far as this knows, or null for no file.
+    private byte[]? _content;
 
     /// <summary>Initializes a new instance of the <see cref="StateStore"/> class and loads the file.</summary>
     /// <param name="folder">The plugin's private folder.</param>
@@ -53,15 +61,12 @@ public sealed class StateStore
     {
         _file = Path.Combine(folder, "state.json");
         _backup = _file + ".bak";
-        Condition = Load();
-        if (Condition != StoreCondition.Ready)
-        {
-            Log.StoreUnavailable(logger, _file, Condition);
-        }
+        _logger = logger;
+        SetCondition(Load());
     }
 
-    /// <summary>Gets whether the store works. It does not change while Jellyfin runs.</summary>
-    public StoreCondition Condition { get; }
+    /// <summary>Gets whether the store works. Once it does not, only a restart of Jellyfin helps.</summary>
+    public StoreCondition Condition => _condition;
 
     /// <summary>Gets the current state.</summary>
     /// <exception cref="StoreUnavailableException">The file cannot be trusted.</exception>
@@ -82,6 +87,16 @@ public sealed class StateStore
                 throw new InvalidOperationException($"Refused to save: {broken}.");
             }
 
+            // The folder can come, go or be replaced while Jellyfin runs, for example when its disk does. What is there now
+            // may be the real data, so it is not overwritten with what this has in memory.
+            var there = ReadIfAny(_file);
+            if (!there.AsSpan().SequenceEqual(_content) || there is null != _content is null
+                || (there is null && ReadIfAny(_backup) is not null))
+            {
+                SetCondition(StoreCondition.ChangedOutside);
+                throw new StoreUnavailableException(Condition);
+            }
+
             Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
             if (!OperatingSystem.IsWindows())
             {
@@ -89,13 +104,33 @@ public sealed class StateStore
                     Path.GetDirectoryName(_file)!, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
 
-            if (File.Exists(_file))
+            if (there is not null)
             {
-                Replace(_backup, File.ReadAllBytes(_file));
+                Replace(_backup, there);
             }
 
-            Replace(_file, JsonSerializer.SerializeToUtf8Bytes(next, Json));
+            var content = JsonSerializer.SerializeToUtf8Bytes(next, Json);
+            Replace(_file, content);
+            _content = content;
             _state = next;
+        }
+    }
+
+    /// <summary>
+    /// Reads a file, or returns null if there is certainly none. <c>File.Exists</c> also says no if the folder may not be
+    /// read, and a link to something that is missing looks like no file.
+    /// </summary>
+    private static byte[]? ReadIfAny(string file)
+    {
+        try
+        {
+            return File.ReadAllBytes(file);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new FileInfo(file).LinkTarget is null && new DirectoryInfo(Path.GetDirectoryName(file)!).LinkTarget is null
+                ? null
+                : throw new IOException("A link leads to nothing.", exception);
         }
     }
 
@@ -152,16 +187,25 @@ public sealed class StateStore
         return JsonSerializer.SerializeToUtf8Bytes(root);
     }
 
+    private void SetCondition(StoreCondition condition)
+    {
+        _condition = condition;
+        if (condition != StoreCondition.Ready)
+        {
+            Log.StoreUnavailable(_logger, _file, condition);
+        }
+    }
+
     private StoreCondition Load()
     {
         try
         {
-            if (!File.Exists(_file))
+            if (ReadIfAny(_file) is not { } content)
             {
-                return File.Exists(_backup) ? StoreCondition.Damaged : StoreCondition.Ready;
+                return ReadIfAny(_backup) is null ? StoreCondition.Ready : StoreCondition.Damaged;
             }
 
-            var content = File.ReadAllBytes(_file);
+            _content = content;
             using (var document = JsonDocument.Parse(content))
             {
                 if (!document.RootElement.TryGetProperty(nameof(PocketIdState.SchemaVersion), out var version)

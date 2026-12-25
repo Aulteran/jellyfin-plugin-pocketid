@@ -268,6 +268,156 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal(StoreCondition.Unreadable, _folder.OpenStore().Condition);
     }
 
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("folder and file")]
+    [InlineData("only the backup")]
+    [InlineData("file is a link to nothing")]
+    [InlineData("backup is a link to nothing")]
+    [InlineData("folder is a link to nothing")]
+    [InlineData("file is a folder")]
+    public void What_cannot_be_read_is_never_taken_for_the_first_start(string problem)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (folder, away) = (Path.Combine(_folder.Path, "pocketid"), Path.Combine(_folder.Path, "away"));
+        var (file, backup) = (Path.Combine(folder, "state.json"), Path.Combine(folder, "state.json.bak"));
+        var written = Open(folder);
+        written.Update(s => s.WithSetup(Setup("one")));
+        written.Update(s => s.WithSetup(Setup("two")));
+        var (content, old) = (File.ReadAllText(file), File.ReadAllText(backup));
+        switch (problem)
+        {
+            case "folder":
+                File.SetUnixFileMode(folder, UnixFileMode.None);
+                break;
+            case "folder and file":
+                File.SetUnixFileMode(file, UnixFileMode.None);
+                File.SetUnixFileMode(folder, UnixFileMode.None);
+                break;
+            case "only the backup":
+                File.Move(file, away);
+                File.SetUnixFileMode(backup, UnixFileMode.None);
+                break;
+            case "file is a link to nothing":
+                File.Move(file, away);
+                File.Delete(backup);
+                File.CreateSymbolicLink(file, away + "-gone");
+                break;
+            case "backup is a link to nothing":
+                File.Move(file, away);
+                File.Delete(backup);
+                File.CreateSymbolicLink(backup, away + "-gone");
+                break;
+            case "folder is a link to nothing":
+                Directory.Move(folder, away);
+                Directory.CreateSymbolicLink(folder, away + "-gone");
+                break;
+            default:
+                File.Move(file, away);
+                File.Delete(backup);
+                Directory.CreateDirectory(file);
+                break;
+        }
+
+        var store = Open(folder);
+        Assert.Equal(StoreCondition.Unreadable, store.Condition);
+        Assert.Throws<StoreUnavailableException>(() => store.Update(s => s.WithSetup(Setup("three"))));
+
+        // Everything is as it was, and works again when the reason is gone.
+        switch (problem)
+        {
+            case "folder is a link to nothing":
+                File.Delete(folder);
+                Directory.Move(away, folder);
+                break;
+            case "folder":
+            case "folder and file":
+                File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                break;
+            case "only the backup":
+                File.SetUnixFileMode(backup, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                File.Move(away, file);
+                break;
+            default:
+                return;
+        }
+
+        Assert.Equal((content, old), (File.ReadAllText(file), File.ReadAllText(backup)));
+        Assert.Equal("two", Assert.Single(Open(folder).Current.Setups).SetupName);
+    }
+
+    [Theory]
+    [InlineData("the file appears")]
+    [InlineData("only the backup appears")]
+    [InlineData("another file")]
+    [InlineData("the file is gone")]
+    [InlineData("the folder is gone")]
+    public void A_file_that_changes_while_Jellyfin_runs_is_not_overwritten(string change)
+    {
+        var (folder, away) = (Path.Combine(_folder.Path, "pocketid"), Path.Combine(_folder.Path, "away"));
+        var (file, backup) = (Path.Combine(folder, "state.json"), Path.Combine(folder, "state.json.bak"));
+        var appears = change.EndsWith("appears", StringComparison.Ordinal);
+        var store = Open(folder);
+        if (!appears)
+        {
+            store.Update(s => s.WithSetup(Setup("one")));
+            store.Update(s => s.WithSetup(Setup("two")));
+        }
+
+        // As when a disk is mounted late, or lost, or somebody restores a copy.
+        var other = Open(away);
+        other.Update(s => s.WithSetup(Setup("other")));
+        other.Update(s => s.WithSetup(Setup("another")));
+        if (change == "the folder is gone")
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+        else if (change == "the file is gone")
+        {
+            File.Delete(file);
+        }
+        else
+        {
+            Directory.CreateDirectory(folder);
+            var name = change == "only the backup appears" ? "state.json.bak" : "state.json";
+            File.Copy(Path.Combine(away, name), Path.Combine(folder, name), overwrite: true);
+        }
+
+        var before = Files();
+        Assert.Equal(StoreCondition.Ready, store.Condition);
+        Assert.Throws<StoreUnavailableException>(() => store.Update(s => s.WithSetup(Setup("three"))));
+        Assert.Equal(StoreCondition.ChangedOutside, store.Condition);
+        Assert.Throws<StoreUnavailableException>(() => store.Current);
+        Assert.Throws<StoreUnavailableException>(() => store.Update(s => s.WithSetup(Setup("three"))));
+        Assert.Equal(before, Files());
+
+        string Files() => !Directory.Exists(folder) ? "none" : string.Join('\n', new[] { file, backup }.Select(f => File.Exists(f) ? File.ReadAllText(f) : "none"));
+    }
+
+    [Fact]
+    public void A_folder_that_becomes_unreadable_while_Jellyfin_runs_fails_the_change_and_is_used_again_later()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var folder = Path.Combine(_folder.Path, "pocketid");
+        var store = Open(folder);
+        store.Update(s => s.WithSetup(Setup("one")));
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        Assert.ThrowsAny<Exception>(() => store.Update(s => s.WithSetup(Setup("two"))));
+        Assert.Equal("one", Assert.Single(store.Current.Setups).SetupName);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        store.Update(s => s.WithSetup(Setup("two")));
+        Assert.Equal("two", Assert.Single(Open(folder).Current.Setups).SetupName);
+    }
+
     [Fact]
     public void Only_the_owner_can_read_the_files()
     {
@@ -354,6 +504,8 @@ public sealed class StateStoreTests : IDisposable
         Parallel.For(0, 50, i => store.Update(s => s.WithSetup(Setup($"setup-{i}", $"person-{i}"))));
         Assert.Equal(50, _folder.OpenStore().Current.Setups.Length);
     }
+
+    private static StateStore Open(string folder) => new(folder, Microsoft.Extensions.Logging.Abstractions.NullLogger<StateStore>.Instance);
 
     private static AccountSetup Setup(string name, string person = "person") =>
         new() { Person = new PersonKey("https://id.example.com", person), SetupName = name };

@@ -26,7 +26,8 @@ const scimProblems = {
 const storeProblems = {
     Damaged: 'The plugin\'s stored data is damaged or missing. Signing in with Pocket ID and syncing are off, and nothing is changed. Restore the "pocketid" folder in Jellyfin\'s data folder from a backup and restart Jellyfin. The recovery guide explains how.',
     NewerVersion: 'The plugin\'s stored data was written by a newer version of the plugin. Signing in with Pocket ID and syncing are off, and nothing is changed. Install the newer version again and restart Jellyfin.',
-    Unreadable: 'The plugin\'s stored data cannot be read. Signing in with Pocket ID and syncing are off, and nothing is changed. Check that Jellyfin may read the "pocketid" folder in its data folder, and restart Jellyfin.'
+    Unreadable: 'The plugin\'s stored data cannot be read. Signing in with Pocket ID and syncing are off, and nothing is changed. Check that Jellyfin may read the "pocketid" folder in its data folder, and restart Jellyfin.',
+    ChangedOutside: 'The plugin\'s stored data was changed, replaced or taken away while Jellyfin was running. Signing in with Pocket ID and syncing are off, and nothing is overwritten. Check the "pocketid" folder in Jellyfin\'s data folder, for example that its disk is there, and restart Jellyfin.'
 };
 
 const connectionResults = {
