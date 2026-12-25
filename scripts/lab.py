@@ -841,6 +841,7 @@ def rounds(lab):
         unload_probe(lab)
         lab_tests(lab, "ProbeRemoved")
         lab_tests(lab, "Scim")
+        lab_tests(lab, "NewAccounts")
         lab_tests(lab, "SignOut")
         lab_tests(lab, "Passwords")
         lab_tests(lab, "BeforeStop")

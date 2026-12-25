@@ -154,7 +154,7 @@ public sealed partial class AccountService
     /// <param name="user">The Jellyfin user ID or name.</param>
     /// <returns>Whether to refuse the password in another way.</returns>
     internal bool IsPasswordStillOpen(object? user) =>
-        (user is Guid id ? server.Find(id) : user is string { Length: > 0 } name ? server.FindByName(name) : null) is { } found
+        Find(user) is { } found
         && store.Current.RefusesPasswordOf(found.Id) && found.PasswordProviderId != RefusingAuthenticationProvider.Id;
 
     /// <summary>Without a provider, Jellyfin tries all of them, also its own.</summary>

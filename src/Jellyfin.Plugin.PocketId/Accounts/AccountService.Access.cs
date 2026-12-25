@@ -252,7 +252,7 @@ public sealed partial class AccountService
         {
             // If saving fails below, the account is disabled again. Those two changes are not somebody else's.
             store.Update(s => s.WithLink(link with { DisabledVersion = null }));
-            await server.SetDisabledAsync(link.UserId, false).ConfigureAwait(false);
+            await EnableAsync(link.UserId).ConfigureAwait(false);
         }
 
         try
@@ -261,7 +261,7 @@ public sealed partial class AccountService
         }
         catch when (enable)
         {
-            await server.SetDisabledAsync(link.UserId, true).ConfigureAwait(false);
+            await DisableAsync(link.UserId).ConfigureAwait(false);
             throw;
         }
 

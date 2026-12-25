@@ -112,16 +112,24 @@ Jellyfin itself logs an access token when a session ends (`Logging out access to
 `AccountService` lets one change through at a time. Everything that changes an account or a link goes
 through it, logout too.
 
-Jellyfin makes a new account enabled and without a password. So the plugin:
+A new account is closed to everybody until it is ready:
 
-1. saves an `AccountSetup` with a random name, `pocketid-setup-` and 64 hex digits;
-2. creates the account under that name;
-3. in one write disables it and gives it a random password;
-4. saves the link;
-5. renames it, enables it if the person has access, and removes the `AccountSetup`.
+1. An `AccountSetup` is saved with a random name, `pocketid-setup-` and 64 hex digits.
+2. The account is created under that name, **disabled and with a random password in the same write**.
+3. It is closed once more, whatever may have happened to it, and its sessions are ended. The link is saved.
+4. It is renamed. If the person has access, its sessions are ended again and it is enabled. The `AccountSetup` is removed.
 
-After a failure the account is disabled, and the next sign-in continues with it. If Jellyfin stopped
-between 2 and 3, the start of the plugin does step 3. Until then the account has a name nobody can guess.
+After a failure the account is disabled, and the next sign-in continues with it.
+
+- **`JellyfinServer.CreateAsync` writes to Jellyfin's database** (`JellyfinDbContext`) and not through
+  `IUserManager.CreateUserAsync`, which makes an account that is enabled and has no password, for its caller to change
+  afterwards. Everybody who is signed in to Jellyfin can list its users, so a name is no protection. Compare the method with
+  `UserManager.CreateUserAsync` for every new Jellyfin version; a lab test compares the settings of both kinds of account.
+- **Nobody may sign in with a password** to an account with such a name or an unfinished `AccountSetup`, nor ask for a new password:
+  `UserEditFilter` answers 403 before Jellyfin looks at it. Quick Connect needs a session, and there is none.
+- **Every way to enable an account** goes through `EnableAsync`, which first ends all its sessions. Jellyfin refuses the sessions of a
+  disabled account and keeps them. It also checks a sign-in first and makes the session later, which can be just after the account
+  was closed. Without this, such a session would work when the account is enabled again.
 
 | Situation | Result |
 |---|---|

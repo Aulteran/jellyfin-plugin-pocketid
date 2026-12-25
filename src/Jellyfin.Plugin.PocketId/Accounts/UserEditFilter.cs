@@ -30,7 +30,27 @@ internal sealed class UserEditFilter : IAsyncActionFilter
         }
 
         var services = context.HttpContext.RequestServices;
-        if (action.ActionName.StartsWith("Authenticate", StringComparison.Ordinal))
+        var isSignIn = action.ActionName.StartsWith("Authenticate", StringComparison.Ordinal);
+        if (isSignIn || action.ActionName.StartsWith("ForgotPassword", StringComparison.Ordinal))
+        {
+            // Not even to ask whether the password is right: Jellyfin's answer could come after the account is ready. And a
+            // forgotten password makes Jellyfin save a copy of the user, which would undo what happened to it since.
+            await TryAsync(services, accounts =>
+            {
+                if (accounts.IsUnfinished(FindUser(context.ActionArguments)))
+                {
+                    context.Result = new StatusCodeResult(StatusCodes.Status403Forbidden);
+                }
+
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+            if (context.Result is not null)
+            {
+                return;
+            }
+        }
+
+        if (isSignIn)
         {
             // An account can be new, or Jellyfin can have saved an older copy of it. Then its password is not refused yet.
             // If that does not work either, the password is refused here.
@@ -71,10 +91,11 @@ internal sealed class UserEditFilter : IAsyncActionFilter
         await TryAsync(services, accounts => accounts.ApplyPasswordsAsync()).ConfigureAwait(false);
     }
 
-    /// <summary>Finds who wants to sign in: the ID in the address, or the name in the body, whose type is not in a package.</summary>
+    /// <summary>Finds who it is about: the ID in the address, or the name in the body, whose type is not in a package.</summary>
     private static object? FindUser(IDictionary<string, object?> arguments) =>
         arguments.TryGetValue("userId", out var id) ? id
-            : arguments.Values.Select(v => v?.GetType().GetProperty("Username")?.GetValue(v)).FirstOrDefault(n => n is not null);
+            : arguments.Values.Select(v => (v?.GetType().GetProperty("Username") ?? v?.GetType().GetProperty("EnteredUsername"))?.GetValue(v))
+                .FirstOrDefault(n => n is not null);
 
     private static bool IsAgainstRecovery(AccountService accounts, IDictionary<string, object?> arguments, string method)
     {

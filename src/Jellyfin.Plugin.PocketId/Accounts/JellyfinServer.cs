@@ -1,24 +1,31 @@
 using System.Net;
 using Jellyfin.Data;
+using Jellyfin.Data.Events.Users;
 using Jellyfin.Data.Queries;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Entities.Security;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.PocketId.Passwords;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
+using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Branding;
 using MediaBrowser.Model.Cryptography;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Plugin.PocketId.Accounts;
 
 /// <summary>The real Jellyfin.</summary>
 /// <param name="users">Jellyfin's users.</param>
+/// <param name="database">Jellyfin's database.</param>
+/// <param name="events">Jellyfin's events.</param>
 /// <param name="sessions">Jellyfin's sessions.</param>
 /// <param name="devices">Jellyfin's access tokens; it calls them devices.</param>
 /// <param name="network">Jellyfin's network rules.</param>
@@ -27,6 +34,8 @@ namespace Jellyfin.Plugin.PocketId.Accounts;
 /// <param name="configuration">Jellyfin's settings.</param>
 public sealed class JellyfinServer(
     IUserManager users,
+    IDbContextFactory<JellyfinDbContext> database,
+    IEventManager events,
     ISessionManager sessions,
     IDeviceManager devices,
     INetworkManager network,
@@ -35,6 +44,7 @@ public sealed class JellyfinServer(
     IServerConfigurationManager configuration) : IJellyfinServer
 {
     private const string Branding = "branding";
+    private const string PasswordResetProvider = "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider";
 
     /// <inheritdoc />
     public JellyfinUser? Find(Guid id) => id == Guid.Empty ? null : Describe(users.GetUserById(id));
@@ -59,16 +69,34 @@ public sealed class JellyfinServer(
     }
 
     /// <inheritdoc />
-    public async Task<Guid> CreateAsync(string name) => (await users.CreateUserAsync(name).ConfigureAwait(false)).Id;
+    public async Task<Guid> CreateAsync(string name)
+    {
+        // As UserManager.CreateUserAsync in Jellyfin 12.0. But that one saves the account enabled and without a password,
+        // and whoever calls it has to close it afterwards. Here it is closed in the same step that makes it.
+        User user;
+        var context = await database.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var last = await context.Users.MaxAsync(u => (long?)u.InternalId).ConfigureAwait(false);
+            user = new User(name, RefusingAuthenticationProvider.JellyfinId, PasswordResetProvider) { InternalId = (last ?? 0) + 1 };
+            user.AddDefaultPermissions();
+            user.AddDefaultPreferences();
+            Secure(user);
+            context.Users.Add(user);
+
+            // The database refuses a name that exists.
+            await context.SaveChangesAsync().ConfigureAwait(false);
+        }
+
+        await events.PublishAsync(new UserCreatedEventArgs(user)).ConfigureAwait(false);
+        return user.Id;
+    }
 
     /// <inheritdoc />
     public Task SecureNewAccountAsync(Guid id)
     {
         var user = Require(id);
-        user.SetPermission(PermissionKind.IsDisabled, true);
-        user.SetPermission(PermissionKind.IsAdministrator, false);
-        user.SetPermission(PermissionKind.EnableAllFolders, true);
-        user.Password = crypto.CreatePasswordHash(Secrets.New()).ToString();
+        Secure(user);
         return users.UpdateUserAsync(user);
     }
 
@@ -182,6 +210,14 @@ public sealed class JellyfinServer(
         user.HasPermission(PermissionKind.IsDisabled),
         !string.IsNullOrEmpty(user.Password),
         user.AuthenticationProviderId);
+
+    private void Secure(User user)
+    {
+        user.SetPermission(PermissionKind.IsDisabled, true);
+        user.SetPermission(PermissionKind.IsAdministrator, false);
+        user.SetPermission(PermissionKind.EnableAllFolders, true);
+        user.Password = crypto.CreatePasswordHash(Secrets.New()).ToString();
+    }
 
     private User Require(Guid id) =>
         users.GetUserById(id) ?? throw new InvalidOperationException("The Jellyfin user no longer exists.");

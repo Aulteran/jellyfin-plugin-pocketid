@@ -76,12 +76,12 @@ public interface IJellyfinServer
     /// <returns>A task.</returns>
     Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword);
 
-    /// <summary>Creates a user. Jellyfin makes it enabled and without a password.</summary>
+    /// <summary>Creates a user that is closed from the first moment: disabled, with a random password and all libraries.</summary>
     /// <param name="name">The username.</param>
     /// <returns>The user ID.</returns>
     Task<Guid> CreateAsync(string name);
 
-    /// <summary>In one step, disables a new account, gives it a random password and all libraries.</summary>
+    /// <summary>In one step, closes an unfinished account as <see cref="CreateAsync"/> does, whatever happened to it.</summary>
     /// <param name="id">The user ID.</param>
     /// <returns>A task.</returns>
     Task SecureNewAccountAsync(Guid id);

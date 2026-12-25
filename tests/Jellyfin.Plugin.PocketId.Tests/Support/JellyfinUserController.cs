@@ -46,9 +46,15 @@ public sealed class UserController : ControllerBase
     [HttpPost("{userId}/Authenticate")]
     public ActionResult AuthenticateUser([FromRoute] Guid userId) => Authenticate(Fake.Find(userId));
 
+    [HttpPost("ForgotPassword")]
+    public ActionResult ForgotPassword([FromBody] ForgotPasswordDto request) => Ok(request.EnteredUsername.Length);
+
     private ActionResult Authenticate(JellyfinUser? user) =>
         user?.PasswordProviderId == RefusingAuthenticationProvider.JellyfinId ? Ok() : Unauthorized();
 }
 
 /// <summary>What people send to sign in with a password.</summary>
 public sealed record AuthenticateUserByName(string Username);
+
+/// <summary>What people send who have forgotten their password.</summary>
+public sealed record ForgotPasswordDto(string EnteredUsername);

@@ -358,7 +358,7 @@ public sealed partial class AccountService(
             }
             else if (store.Current.LinkOf(setup.Person) is null)
             {
-                await server.SecureNewAccountAsync(user.Id).ConfigureAwait(false);
+                await SecureAsync(user.Id).ConfigureAwait(false);
                 store.Update(s => s.WithSetup(setup with { UserId = user.Id }));
             }
             else if (!user.IsDisabled && user.Name != setup.SetupName)
@@ -381,9 +381,10 @@ public sealed partial class AccountService(
         setup.UserId is { } id ? server.Find(id) : server.FindByName(setup.SetupName);
 
     /// <summary>
-    /// Creates an account, or finishes one that was cut off. Jellyfin makes a new account enabled and
-    /// without a password, so it first gets a random name that nobody can guess. It gets its real name
-    /// and is enabled only after the password and the link are saved, and only if access is granted.
+    /// Creates an account, or finishes one that was cut off. It is made disabled, with a random password and under a
+    /// random name. It gets its real name and is enabled only after the link is saved, and only if access is
+    /// granted. Until then nobody may sign in to it, see <see cref="IsUnfinished"/>, and whatever session it
+    /// has all the same ends before it is enabled.
     /// </summary>
     private async Task<Guid> CreateAsync(
         PersonKey person, string? username, AccessState access, Func<PocketIdState, PocketIdState> also)
@@ -410,7 +411,7 @@ public sealed partial class AccountService(
 
         if (store.Current.LinkOf(person) is null)
         {
-            await server.SecureNewAccountAsync(user.Id).ConfigureAwait(false);
+            await SecureAsync(user.Id).ConfigureAwait(false);
             store.Update(s => s.WithSetup(setup! with { UserId = user.Id }).WithLink(new AccountLink
             {
                 Person = person,
@@ -441,7 +442,7 @@ public sealed partial class AccountService(
         var enable = access == AccessState.Granted;
         if (enable)
         {
-            await server.SetDisabledAsync(user.Id, false).ConfigureAwait(false);
+            await EnableAsync(user.Id).ConfigureAwait(false);
         }
 
         try
@@ -457,12 +458,60 @@ public sealed partial class AccountService(
         }
         catch
         {
-            await server.SetDisabledAsync(user.Id, true).ConfigureAwait(false);
+            await DisableAsync(user.Id).ConfigureAwait(false);
             throw;
         }
 
         Log.Created(logger, user.Id);
         return user.Id;
+    }
+
+    /// <summary>
+    /// Says whether an account is still being set up. Its name begins in a way that no other account's does, and it has an
+    /// entry in the stored state until it is finished.
+    /// </summary>
+    /// <param name="user">The Jellyfin user ID or name.</param>
+    /// <returns>Whether nobody may sign in to it.</returns>
+    internal bool IsUnfinished(object? user)
+    {
+        // First without the stored state, which may be damaged, and by the name that was sent, compared as Jellyfin does.
+        if (user is string name && IsSetupName(name))
+        {
+            return true;
+        }
+
+        var found = Find(user);
+        return found is not null && (IsSetupName(found.Name)
+            || (store.Condition == StoreCondition.Ready && store.Current.Setups.Any(s => s.UserId == found.Id)));
+    }
+
+    private static bool IsSetupName(string name) =>
+        name.ToUpperInvariant().StartsWith(SetupPrefix.ToUpperInvariant(), StringComparison.Ordinal);
+
+    private JellyfinUser? Find(object? user) =>
+        user is Guid id ? server.Find(id) : user is string name && !string.IsNullOrWhiteSpace(name) ? server.FindByName(name) : null;
+
+    private async Task SecureAsync(Guid id)
+    {
+        await server.SecureNewAccountAsync(id).ConfigureAwait(false);
+        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Enables an account. Jellyfin refuses the sessions of a disabled account but keeps them. It also checks a sign-in first
+    /// and makes its session later, which can be after the account was closed. So none may be left now.
+    /// </summary>
+    private async Task EnableAsync(Guid id)
+    {
+        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+        await server.SetDisabledAsync(id, false).ConfigureAwait(false);
+    }
+
+    /// <summary>Takes back what <see cref="EnableAsync"/> did, because it could not be saved.</summary>
+    private async Task DisableAsync(Guid id)
+    {
+        await server.SetDisabledAsync(id, true).ConfigureAwait(false);
+        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
     }
 
     private AccountProblemException Wait(PersonKey person, string? username, WaitingReason reason)
@@ -476,13 +525,14 @@ public sealed partial class AccountService(
     }
 
     /// <summary>
-    /// Jellyfin's rule from UserManager.ThrowIfInvalidUsername, with a length limit. A name that breaks it
+    /// Jellyfin's rule from UserManager.ThrowIfInvalidUsername, with a length limit and without the names of unfinished
+    /// accounts, to which nobody can sign in with a password. A name that breaks it
     /// is not changed into an allowed one, because the result could be another person's name.
     /// </summary>
     private static bool IsAllowedUsername(string? name) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= 255 && name is not ("." or "..")
         && !char.IsWhiteSpace(name[0]) && !char.IsWhiteSpace(name[^1])
-        && UsernamePattern().IsMatch(name);
+        && UsernamePattern().IsMatch(name) && !IsSetupName(name);
 
     [GeneratedRegex(@"\A[\w \-'._@+]+\z")]
     private static partial Regex UsernamePattern();

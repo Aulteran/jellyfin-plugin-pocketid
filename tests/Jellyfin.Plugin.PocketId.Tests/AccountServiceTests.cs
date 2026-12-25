@@ -60,17 +60,20 @@ public sealed class AccountServiceTests : IDisposable
         {
             if (step == "CreateAsync")
             {
-                Assert.Matches("^pocketid-setup-[0-9a-f]{64}$", Assert.Single(_jellyfin.Users).Name);
+                var user = Assert.Single(_jellyfin.Users);
+                Assert.True(user is { IsDisabled: true, HasPassword: true });
+                Assert.Matches("^pocketid-setup-[0-9a-f]{64}$", user.Name);
             }
         };
         await _accounts.PrepareSignInAsync(Person("alice"));
-        Assert.Equal(["CreateAsync", "SecureNewAccountAsync", "RenameAsync", "SetDisabledAsync"], steps);
+        Assert.Equal(
+            ["CreateAsync", "SecureNewAccountAsync", "EndAllSessionsAsync", "RenameAsync", "EndAllSessionsAsync", "SetDisabledAsync"], steps);
     }
 
     public static TheoryData<string, string> CrashPoints()
     {
         var points = new TheoryData<string, string>();
-        foreach (var step in new[] { "CreateAsync", "SecureNewAccountAsync", "RenameAsync", "SetDisabledAsync" })
+        foreach (var step in new[] { "CreateAsync", "SecureNewAccountAsync", "EndAllSessionsAsync", "RenameAsync", "SetDisabledAsync" })
         {
             foreach (var moment in new[] { "before", "after", "write after" })
             {
@@ -219,6 +222,7 @@ public sealed class AccountServiceTests : IDisposable
     [InlineData("name\n")]
     [InlineData(" name")]
     [InlineData("<b>")]
+    [InlineData("PocketID-setup-me")]
     public async Task A_name_that_Jellyfin_refuses_waits_and_is_not_changed_into_another(string? name)
     {
         await AssertProblemAsync(AccountProblem.Waiting, () => _accounts.PrepareSignInAsync(Person("person", name)));

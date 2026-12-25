@@ -32,6 +32,7 @@ without a filter. `verify` runs the rounds in this order:
 | `Probe` | The probe plugin is loaded too |
 | `ProbeRemoved` | After `unload-probe` |
 | `Scim` | Pocket ID syncs to the plugin |
+| `NewAccounts` | Accounts are created while others watch and try to sign in to them |
 | `SignOut` | Pocket ID ends sessions |
 | `Passwords` | Passwords are refused and allowed again. Every test ends with the mode `Allow` |
 | `BeforeStop` | Leaves accounts for the next rounds, and passwords refused |
@@ -102,8 +103,8 @@ These are in `tests/Jellyfin.Plugin.PocketId.Tests/Support`.
 
 - **`PluginHost`** runs the plugin's real controllers and services on a localhost port.
 - **`TestBrowser`** does what the plugin's page does, with its own cookies. Use two for two people.
-- **`FakeJellyfin`** creates accounts enabled and without a password, as Jellyfin does. `Before` and
-  `After` can throw at any step, to test crashes.
+- **`FakeJellyfin`** keeps the sessions of a disabled account, as Jellyfin does. `Before` and
+  `After` can throw at any step, to test crashes, or do what somebody else does at that moment.
 
 - **`FakePocketIdSync`** syncs as Pocket ID does and returns the changes it sent. An empty list means the
   sync was quiet. `BeforeRequest` can restart the plugin or give up between any two requests.

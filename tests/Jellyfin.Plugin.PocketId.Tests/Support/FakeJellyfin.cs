@@ -6,8 +6,8 @@ using Jellyfin.Plugin.PocketId.Passwords;
 namespace Jellyfin.Plugin.PocketId.Tests.Support;
 
 /// <summary>
-/// Jellyfin's behaviour where it matters to the plugin: a new account is enabled and has no password,
-/// names are compared without regard to case, and a clash throws. The lab tests check the real one.
+/// Jellyfin's behaviour where it matters to the plugin: names are compared without regard to case, a clash throws, and
+/// a disabled account keeps its sessions. The lab tests check the real one.
 /// </summary>
 internal sealed class FakeJellyfin : IJellyfinServer
 {
@@ -199,7 +199,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
         await ChangeAsync(nameof(CreateAsync), () =>
         {
             ThrowIfTaken(name);
-            id = Add(name, password: false).Id;
+            id = Add(name, disabled: true).Id;
         });
         return id;
     }
