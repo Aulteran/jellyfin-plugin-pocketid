@@ -69,7 +69,7 @@ plain text, because Jellyfin has no protected storage for plugins.
 |---|---|---|
 | `GET /PocketId/start` | Everyone | Sends the browser to Pocket ID. Optional `returnUrl`, such as `/web/#/home` |
 | `GET /PocketId/callback` | Everyone | Checks the answer, prepares the account, shows a page with a ticket |
-| `POST /PocketId/complete` | Everyone | Exchanges the ticket for a Jellyfin session |
+| `POST /PocketId/complete` | Everyone | Exchanges the ticket for a Jellyfin session, or [confirms a link](#linking-ones-own-account) with the Jellyfin password |
 | `POST /PocketId/link` | Signed-in users | Begins linking the caller's account; open the returned address in the same browser |
 
 1. **Start** makes state, nonce and PKCE verifier. Together with the time, the return address, a request to link and

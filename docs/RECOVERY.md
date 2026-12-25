@@ -45,6 +45,7 @@ account out on the day you need it. The plugin lets you keep these settings, so 
 | They see | Meaning |
 |---|---|
 | "An administrator has to help" | The username is taken by an account that is not linked. Open **People waiting for you** on the plugin's page |
+| The same, when they link their own account | The account has no Jellyfin password that can be used. Link it yourself, under **Linked accounts** |
 | "Account disabled" | Somebody disabled the account in Jellyfin, or Jellyfin did after too many wrong passwords. The plugin does not undo that. Enable it on the user's page |
 | "No access" | They are not in the group in Pocket ID |
 
