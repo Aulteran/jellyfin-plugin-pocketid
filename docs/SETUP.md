@@ -3,7 +3,7 @@
 This guide connects one Jellyfin server to one Pocket ID. It takes about half an hour. Do the steps in this
 order.
 
-> This plugin is unofficial and still in development. There is no release. Try it on a test server first, and
+> This plugin is unofficial, and there is no public release yet. Try it on a test server first, and
 > [back up](RECOVERY.md#back-up) Jellyfin before you begin.
 
 **The idea.** In Pocket ID you have a group, for example "Family". Whoever is in it gets a Jellyfin account and
