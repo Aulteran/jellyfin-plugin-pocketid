@@ -53,7 +53,7 @@ python3 scripts/lab.py stop
 ```
 
 `all` builds and packages the plugin, deletes the old lab data, starts both servers, fills them,
-installs the plugin, restarts Jellyfin and checks that the plugin is active.
+installs the plugin, restarts Jellyfin, checks that the plugin is active and gives it its settings.
 
 | Command | What it does |
 |---|---|
@@ -86,7 +86,14 @@ All of this is in `$POCKETID_LAB/data`:
 | Server | Seeded with |
 |---|---|
 | Jellyfin | `lab-admin` and `lab-recovery` (administrators), `lab-viewer` and `lab-local` (ordinary); libraries Movies and Shows |
-| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback` |
+| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback`, also below `/lab-base` |
+
+The plugin is set up with this client, the group `jellyfin-users` and `lab-recovery` as recovery
+administrator.
+
+Two things differ from an ordinary Jellyfin. Remote access is on and localhost is a known proxy, so a
+request with `X-Forwarded-For: 203.0.113.7` counts as coming from there; Jellyfin still listens on
+localhost only. And it logs the address of every request.
 
 The seeded client has no SCIM or back-channel logout address yet, because the plugin does not have
 those endpoints yet.

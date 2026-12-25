@@ -9,7 +9,7 @@ python3 scripts/lab.py verify
 | Tests | Need | What they cover |
 |---|---|---|
 | `scripts/test_scripts.py` | Python | Safety rules of the lab scripts, packaging |
-| `tests/Jellyfin.Plugin.PocketId.Tests` | .NET | Plugin code and the fake issuer |
+| `tests/Jellyfin.Plugin.PocketId.Tests` | .NET | Plugin code, with a fake Jellyfin and the fake issuer |
 | `tests/Jellyfin.Plugin.PocketId.LabTests` | Running lab | Real Jellyfin and Pocket ID |
 
 Quicker runs while working:
@@ -21,9 +21,39 @@ python3 scripts/lab.py load-plugin
 python3 scripts/lab.py dotnet test tests/Jellyfin.Plugin.PocketId.LabTests --filter Lab=Plugin
 ```
 
-Lab tests fail, and are not skipped, when the lab is not ready. Each has a `Lab` trait that says what
-must be loaded: `Plugin` (the shipped plugin), `Probe` (the probe plugin too) or `ProbeRemoved` (after
-`unload-probe`). Do not run them without a filter.
+Lab tests fail, and are not skipped, when the lab is not ready. Each has a `Lab` trait. Do not run them
+without a filter. `verify` runs the rounds in this order:
+
+| `Lab=` | When |
+|---|---|
+| `Plugin` | The plugin is loaded and set up |
+| `AfterRestart` | Jellyfin was restarted. Needs the session that `Plugin` left |
+| `BasePath` | Jellyfin is below `/lab-base` |
+| `Probe` | The probe plugin is loaded too |
+| `ProbeRemoved` | After `unload-probe` |
+| `Logs` | Last: searches Jellyfin's logs for every secret the earlier rounds saw |
+
+A round in which no test runs fails. `verify` proves that first, with a round that does not exist.
+
+### The log search
+
+The lab sets Jellyfin to log the address of every request, and everything the plugin and its libraries
+say. The lab's test browser writes each code, state, nonce, cookie, ticket and access token to
+`data/run/secrets-seen.json`. The `Logs` round looks for them, for the client secret and for anything shaped like an
+ID token. It leaves out one line, which is Jellyfin's own: `Logging out access token ...`.
+
+## Checked by hand
+
+No automated test runs the page's script in a real browser. Do this after a change to `Pages.cs`, and
+for every new Jellyfin version:
+
+1. Run `lab.py all`. Open `http://localhost:18096/web/`, sign in with a password and look at
+   `localStorage`: `jellyfin_credentials` must still have the shape that `Pages.cs` writes.
+2. Clear it, set `enableAutoLogin` to `false` and open `/PocketId/start?returnUrl=/web/%23/mypreferencesmenu`.
+   At Pocket ID choose "Other ways to sign in" and use a one-time code from its admin API.
+3. The settings page must open, signed in. Load `/web/` again: still signed in.
+
+Done on 2026-12-25 with Jellyfin 12.0 in a Chromium browser.
 
 ## Helpers
 
@@ -35,10 +65,19 @@ These are in `tests/Jellyfin.Plugin.PocketId.Testing`.
   cookies itself, because Pocket ID marks them `Secure` and .NET will not send those over HTTP.
 - **`FakeOidcIssuer`** is a small issuer on a random localhost port. Real Pocket ID never sends bad
   tokens; this does. Set `IdTokenFlaw` before a sign-in, or call `CreateIdToken` and
-  `CreateLogoutToken` with a `TokenFlaw`: wrong issuer, audience, signature, type or nonce, no
-  signature, expired, or no `sub`. `RotateKey` replaces the signing key.
+  `CreateLogoutToken` with a `TokenFlaw`, which lists everything that can be wrong. `Groups`,
+  `Username`, `SessionId` and `Algorithm` set claims and the signing algorithm. `RotateKey` replaces the key.
 - **`JwksIdentityTokenValidator`** joins OidcClient to the validation library for tests. It is not the
   plugin's validator.
+
+These are in `tests/Jellyfin.Plugin.PocketId.Tests/Support`.
+
+- **`PluginHost`** runs the plugin's real controllers and services on a localhost port.
+- **`TestBrowser`** does what the plugin's page does, with its own cookies. Use two for two people.
+- **`FakeJellyfin`** creates accounts enabled and without a password, as Jellyfin does. `Before` and
+  `After` can throw at any step, to test crashes.
+
+In the lab tests, **`JellyfinBrowser`** does the same as `TestBrowser` at the real servers.
 
 ## The probe plugin
 
