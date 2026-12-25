@@ -11,7 +11,8 @@ namespace Jellyfin.Plugin.PocketId.Tests;
 /// <summary>Copying pictures from Pocket ID, and everything that must not happen on the way.</summary>
 public sealed class PictureTests : HostTest
 {
-    private static readonly byte[] PngStart = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    /// <summary>300 by 300 pixels, as Pocket ID makes them.</summary>
+    private static readonly byte[] PngStart = Convert.FromHexString("89504E470D0A1A0A0000000D494844520000012C0000012C");
 
     private string ClaimAddress => $"{Host.Issuer.Issuer}/api/users/{Host.Issuer.Subject}/profile-picture.png";
 
@@ -282,16 +283,55 @@ public sealed class PictureTests : HostTest
     }
 
     [Theory]
-    [InlineData("image/png", "89504E470D0A1A0A", ".png")]
-    [InlineData("image/jpeg", "FFD8FFE000104A46", ".jpg")]
-    [InlineData("image/webp", "524946460000000057454250", ".webp")]
-    [InlineData("IMAGE/PNG; x=1", "FFD8FFE000104A46", ".jpg")]
+    [InlineData("image/png", PngOf + "0000100000001000", ".png")]
+    [InlineData("image/png", PngOf + "0000000100000001", ".png")]
+    // An application segment with a thumbnail that says it is huge, a table, a fill byte, then the size.
+    [InlineData("image/jpeg", "FFD8FFE00008FFC0FFFFFFFFFFC40003AAFFFFC0001108" + "10001000" + "03", ".jpg")]
+    [InlineData("IMAGE/PNG; x=1", "FFD8FFC2001108" + "012C012C" + "03", ".jpg")]
+    [InlineData("image/webp", WebP + "56503820" + "00000000" + "000000" + "9D012A" + "00100010", ".webp")]
+    [InlineData("image/webp", WebP + "5650384C" + "00000000" + "2F" + "FFCFFF03", ".webp")]
+    [InlineData("image/webp", WebP + "56503858" + "0A000000" + "00000000" + "FF0F00" + "FF0F00", ".webp")]
     public async Task The_type_is_what_the_file_really_is(string type, string start, string extension)
     {
         var content = Convert.FromHexString(start);
         Host.Issuer.PictureAnswer = Answer(type, content);
         var picture = await DownloadAsync();
         Assert.Equal((extension, true), (picture.Extension, content.SequenceEqual(picture.Content)));
+    }
+
+    [Theory]
+    [InlineData("too_many_pixels", PngOf + "0000100100000001")]
+    [InlineData("too_many_pixels", PngOf + "0000000100001001")]
+    [InlineData("too_many_pixels", PngOf + "FFFFFFFFFFFFFFFF")]
+    [InlineData("too_many_pixels", "FFD8FFE00004AAAAFFC0001108" + "10010001" + "03")]
+    [InlineData("too_many_pixels", "FFD8FFCF001108" + "0001FFFF" + "03")]
+    [InlineData("too_many_pixels", WebP + "56503820" + "00000000" + "000000" + "9D012A" + "01100100")]
+    [InlineData("too_many_pixels", WebP + "56503820" + "00000000" + "000000" + "9D012A" + "01000110")]
+    [InlineData("too_many_pixels", WebP + "5650384C" + "00000000" + "2F" + "00100000")]
+    [InlineData("too_many_pixels", WebP + "5650384C" + "00000000" + "2F" + "00000004")]
+    [InlineData("too_many_pixels", WebP + "56503858" + "0A000000" + "00000000" + "001000" + "000000")]
+    [InlineData("too_many_pixels", WebP + "56503858" + "0A000000" + "00000000" + "000000" + "000001")]
+    // Without a size, or cut off before it.
+    [InlineData("not_a_picture", "89504E470D0A1A0A")]
+    [InlineData("not_a_picture", PngOf + "00000001000000")]
+    [InlineData("not_a_picture", PngOf + "0000000000000001")]
+    [InlineData("not_a_picture", "89504E470D0A1A0A0000000D49444154" + "0000000100000001")]
+    [InlineData("not_a_picture", "FFD8FFE000104A46")]
+    [InlineData("not_a_picture", "FFD8FFE0FFFF4A46")]
+    [InlineData("not_a_picture", "FFD8FFE00000FFC0001108" + "00010001" + "03")]
+    [InlineData("not_a_picture", "FFD8FFC0001108" + "00000001" + "03")]
+    [InlineData("not_a_picture", "FFD8FFDA0003AAFFC0001108" + "00010001" + "03")]
+    [InlineData("not_a_picture", "FFD8FFD9FFC0001108" + "00010001" + "03")]
+    [InlineData("not_a_picture", "FFD8FFFFFF")]
+    [InlineData("not_a_picture", "FFD8FFE00004AAAA00C0001108" + "00010001" + "03")]
+    [InlineData("not_a_picture", WebP)]
+    [InlineData("not_a_picture", WebP + "56503820" + "00000000" + "000000" + "000000" + "01000100")]
+    [InlineData("not_a_picture", WebP + "5650384C" + "00000000" + "00" + "00000000")]
+    [InlineData("not_a_picture", WebP + "414C5048" + "0A000000" + "00000000" + "000000" + "000000")]
+    public async Task A_picture_that_is_huge_or_does_not_say_its_size_is_not_used(string reason, string content)
+    {
+        Host.Issuer.PictureAnswer = Answer("image/png", Convert.FromHexString(content));
+        Assert.Equal(reason, await RefusalAsync());
     }
 
     [Theory]
@@ -458,6 +498,9 @@ public sealed class PictureTests : HostTest
         Assert.Single(Host.Issuer.OtherRequests);
         Assert.DoesNotContain("was not used", Host.Log.Text, StringComparison.Ordinal);
     }
+
+    private const string PngOf = "89504E470D0A1A0A0000000D49484452";
+    private const string WebP = "524946460000000057454250";
 
     private static byte[] Png(byte content) => [.. PngStart, content];
 

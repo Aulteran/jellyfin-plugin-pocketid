@@ -4,7 +4,7 @@ using Jellyfin.Plugin.PocketId.State;
 
 namespace Jellyfin.Plugin.PocketId.Pictures;
 
-/// <summary>A picture whose size and type have been checked.</summary>
+/// <summary>A picture whose length, type and size in pixels have been checked.</summary>
 /// <param name="Content">The file.</param>
 /// <param name="Extension">The file extension for what it really is, with the dot.</param>
 public sealed record Picture(byte[] Content, string Extension)
@@ -25,10 +25,6 @@ public sealed class PictureDownload(PocketIdClient pocketId)
     internal const int MaxBytes = 2 * 1024 * 1024;
 
     private static readonly string[] AllowedTypes = ["image/png", "image/jpeg", "image/webp"];
-
-    private static ReadOnlySpan<byte> Png => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-
-    private static ReadOnlySpan<byte> Jpeg => [0xFF, 0xD8, 0xFF];
 
     /// <summary>Gets the time for the whole download.</summary>
     internal TimeSpan Limit { get; init; } = TimeSpan.FromSeconds(10);
@@ -68,7 +64,7 @@ public sealed class PictureDownload(PocketIdClient pocketId)
         }
 
         var content = await ReadAsync(response.Content, limit.Token).ConfigureAwait(false);
-        return new Picture(content, ExtensionOf(content) ?? throw new PictureRefusedException("not_a_picture"));
+        return new Picture(content, PictureHeader.Check(content));
     }
 
     private static string AddressOf(PersonKey person) => $"{person.Issuer}/api/users/{person.Subject}/profile-picture.png";
@@ -95,11 +91,4 @@ public sealed class PictureDownload(PocketIdClient pocketId)
             return result.ToArray();
         }
     }
-
-    /// <summary>Looks at how the file begins. SVG is left out on purpose: it can hold scripts.</summary>
-    private static string? ExtensionOf(ReadOnlySpan<byte> content) =>
-        content.StartsWith(Png) ? ".png"
-        : content.StartsWith(Jpeg) ? ".jpg"
-        : content.Length >= 12 && content.StartsWith("RIFF"u8) && content[8..].StartsWith("WEBP"u8) ? ".webp"
-        : null;
 }

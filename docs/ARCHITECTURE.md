@@ -325,8 +325,9 @@ the exception. The worker stops with Jellyfin, in the middle of a download too.
 `<issuer>/api/users/<sub>/profile-picture.png` and `sub` is a GUID. That is what Pocket ID 3.4.0 always sends. The
 request goes to an address made from the two checked values. It has no cookie, no token and no login, and redirects are not followed.
 The whole download has 10 seconds and 2 MiB, counted while reading. The header must say PNG, JPEG or WebP, and so must the first bytes, which
-also decide the file extension. SVG is not allowed. The size in pixels is not checked: Pocket ID scales every person's picture to
-300 by 300, but not the default picture that its administrator can set.
+also decide the file extension. SVG is not allowed. `PictureHeader` reads the width and height from the file without decoding it:
+more than 4096 either way, or none that can be read, is refused, because a small file can say that it is huge and Jellyfin would
+need the memory for it. Pocket ID scales every person's picture to 300 by 300, but not the default picture that its administrator can set.
 
 **What counts as the plugin's picture** is the file name: `pocketid-<user ID>-<hash>.png` in Jellyfin's folder
 `config/users`. A picture uploaded in Jellyfin is always called `profile`. So this is right also after a crash and when
