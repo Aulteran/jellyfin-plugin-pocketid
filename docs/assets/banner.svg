@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" width="1280" height="520" role="img" aria-labelledby="title desc">
+  <title id="title">Pocket ID for Jellyfin</title>
+  <desc id="desc">Three people stand in a glowing doorway while a fourth walks up to join them. Tagline: One group. Everyone's in.</desc>
+  <defs>
+    <clipPath id="card"><rect width="1280" height="520" rx="28"/></clipPath>
+    <linearGradient id="wall" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0f1f1e"/>
+      <stop offset="1" stop-color="#1b3a36"/>
+    </linearGradient>
+    <linearGradient id="door" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff0c9"/>
+      <stop offset="1" stop-color="#ffb14e"/>
+    </linearGradient>
+    <linearGradient id="spill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb14e" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffb14e" stop-opacity="0.12"/>
+    </linearGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="1010" cy="250" r="370">
+      <stop offset="0" stop-color="#ffb14e" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#ffb14e" stop-opacity="0"/>
+    </radialGradient>
+    <!-- One figure, feet at 0,0 and 200 units tall -->
+    <g id="person">
+      <circle cx="0" cy="-174" r="25"/>
+      <path d="M-38-104C-38-130-22-143 0-143S38-130 38-104V-66C38-52 25-52 24-64L22-8C22 2 4 2 4-8L0-58-4-8C-4 2-22 2-22-8L-24-64C-25-52-38-52-38-66Z"/>
+    </g>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="1280" height="520" fill="url(#wall)"/>
+    <rect y="408" width="1280" height="112" fill="#0b1716"/>
+    <rect width="1280" height="520" fill="url(#glow)"/>
+    <path d="M890 408H1130L1270 520H690Z" fill="url(#spill)"/>
+    <path d="M876 408V74H1144V408H1130V88H890V408Z" fill="#0b1716"/>
+    <rect x="890" y="88" width="240" height="320" fill="url(#door)"/>
+    <path d="M1144 74 1222 44V452L1144 408Z" fill="#2b5750"/>
+    <circle cx="1206" cy="262" r="8" fill="#ffd58a"/>
+    <g fill="#12302c">
+      <use href="#person" transform="translate(948 414)"/>
+      <use href="#person" transform="translate(1016 420) scale(.62)"/>
+      <use href="#person" transform="translate(1078 412) scale(.92)"/>
+    </g>
+    <use href="#person" transform="translate(822 476) scale(1.12)" fill="#ffd58a"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+    <text x="72" y="190" font-size="124" font-weight="800" letter-spacing="-3" fill="#ffffff">Pocket ID</text>
+    <text x="72" y="312" font-size="108" font-weight="800" letter-spacing="-3" fill="#ffd58a">for Jellyfin</text>
+    <text x="76" y="420" font-size="50" font-weight="500" fill="#dcebe7">One group. Everyone's in.</text>
+  </g>
+</svg>
