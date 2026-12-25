@@ -11,6 +11,7 @@ public class NewAccountTests(ITestOutputHelper output) : ScimTest(output)
 {
     private const string Prefix = "pocketid-setup-";
     private const int People = 8;
+    private const int Seen = 3;
 
     private readonly ConcurrentDictionary<string, string> _seen = new();
     private readonly ConcurrentQueue<string> _openings = new();
@@ -23,10 +24,6 @@ public class NewAccountTests(ITestOutputHelper output) : ScimTest(output)
     public async Task A_new_account_is_closed_to_everyone_until_it_is_ready(string way)
     {
         var people = new List<(string Id, string Name)>();
-        for (var i = 0; i < People; i++)
-        {
-            people.Add(await CreatePersonAsync());
-        }
 
         // Anybody who is signed in to Jellyfin can list its users.
         var viewer = Lab.JellyfinUser("viewer");
@@ -35,13 +32,23 @@ public class NewAccountTests(ITestOutputHelper output) : ScimTest(output)
         var watchers = Enumerable.Range(0, 8).Select(_ => Task.Run(() => WatchAsync(token, stop.Token))).ToList();
         try
         {
-            if (way == "sync")
+            // An account is there for some milliseconds only, so a busy computer can miss all of a few.
+            while (people.Count < People || (_seen.Count < Seen && people.Count < 10 * People))
             {
-                await SyncTwiceAsync();
-            }
-            else
-            {
-                foreach (var person in people)
+                var next = new List<(string Id, string Name)>();
+                for (var i = 0; i < People; i++)
+                {
+                    next.Add(await CreatePersonAsync());
+                }
+
+                people.AddRange(next);
+                if (way == "sync")
+                {
+                    await SyncTwiceAsync();
+                    continue;
+                }
+
+                foreach (var person in next)
                 {
                     using var browser = await OpenBrowserAsync(person.Id);
                     await browser.SignInAsync();
@@ -55,7 +62,7 @@ public class NewAccountTests(ITestOutputHelper output) : ScimTest(output)
         }
 
         // Otherwise nothing below means anything.
-        Assert.False(_seen.IsEmpty, "No account was seen while it was created.");
+        Assert.True(_seen.Count >= Seen, $"Only {_seen.Count} of {people.Count} accounts were seen while they were created.");
         Assert.Empty(_openings);
         foreach (var early in _tokens)
         {
@@ -70,7 +77,7 @@ public class NewAccountTests(ITestOutputHelper output) : ScimTest(output)
             Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(person.Name, string.Empty)).Status);
         }
 
-        Evidence($"{way}: {_seen.Count} of {People} new accounts seen under their temporary name, always disabled; "
+        Evidence($"{way}: {_seen.Count} of {people.Count} new accounts seen under their temporary name, always disabled; "
             + $"{_tries} tries to sign in with an empty password or to reset it, all refused");
     }
 
