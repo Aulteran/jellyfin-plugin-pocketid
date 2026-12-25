@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Test-only plugin that proves assumptions inside a lab Jellyfin. Never packaged or released. -->
   <Import Project="../../build/PluginDependencies.props" />
+  <ItemGroup>
+    <!-- Compiled in, not referenced, so the probe has the same DLLs as the shipped plugin. -->
+    <Compile Include="../Jellyfin.Plugin.PocketId.Testing/JwksIdentityTokenValidator.cs" />
+  </ItemGroup>
 </Project>

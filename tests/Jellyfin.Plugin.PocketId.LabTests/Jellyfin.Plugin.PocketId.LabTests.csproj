@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests against the running lab. Run them with scripts/lab.py verify. -->
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
