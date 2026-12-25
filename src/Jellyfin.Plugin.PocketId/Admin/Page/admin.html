@@ -41,6 +41,8 @@
         #pocketIdPage .pid pre { white-space: pre-wrap; padding: .7em; border: 1px solid rgba(128, 128, 128, .5); border-radius: .25em; }
         #pocketIdPage .pid fieldset { margin: 1em 0; padding: 0; border: 0; min-width: 0; }
         #pocketIdPage .pid legend { padding: 0; font-weight: 600; }
+        /* Jellyfin hides what flows over here. That would keep the message at the end of the page, out of sight. */
+        #pocketIdPage > [data-role=content] { overflow: visible; }
         #pocketIdPage #pidMessage { position: sticky; bottom: 1em; z-index: 1; display: flex; gap: 1em; align-items: center; justify-content: space-between; color: #fff; background: #202020; border-color: #888; }
         #pocketIdPage #pidMessage.pid-empty { border: 0; padding: 0; margin: 0; }
         #pocketIdPage #pidMessage.pid-empty button { display: none; }
