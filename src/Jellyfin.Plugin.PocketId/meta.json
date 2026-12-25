@@ -1,0 +1,21 @@
+{
+  "guid": "e871e985-0403-4c04-95bf-aeb8f911d5ff",
+  "name": "Pocket ID for Jellyfin (unofficial)",
+  "overview": "Manage Jellyfin users from Pocket ID",
+  "description": "Unofficial plugin that makes Pocket ID the place where Jellyfin users are managed. Not affiliated with the Jellyfin or Pocket ID projects.",
+  "owner": "Aulteran",
+  "category": "Authentication",
+  "version": "0.1.0.0",
+  "targetAbi": "12.0.0.0",
+  "changelog": "Development build. No user-facing features yet.",
+  "assemblies": [
+    "Jellyfin.Plugin.PocketId.dll",
+    "Duende.IdentityModel.dll",
+    "Duende.IdentityModel.OidcClient.dll",
+    "Microsoft.Bcl.Cryptography.dll",
+    "Microsoft.IdentityModel.Abstractions.dll",
+    "Microsoft.IdentityModel.JsonWebTokens.dll",
+    "Microsoft.IdentityModel.Logging.dll",
+    "Microsoft.IdentityModel.Tokens.dll"
+  ]
+}

@@ -1,0 +1,18 @@
+<Project>
+  <!--
+    The dependency set of the shipped plugin. The probe plugin in tests/ imports the same file, so
+    what the probe proves inside Jellyfin holds for the shipped plugin.
+  -->
+  <PropertyGroup>
+    <!-- Makes the build copy the NuGet libraries next to the plugin. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Jellyfin and ASP.NET Core are supplied by the server; never copy them. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Jellyfin.Controller" ExcludeAssets="runtime" />
+    <PackageReference Include="Jellyfin.Model" ExcludeAssets="runtime" />
+    <PackageReference Include="Duende.IdentityModel.OidcClient" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
+  </ItemGroup>
+</Project>

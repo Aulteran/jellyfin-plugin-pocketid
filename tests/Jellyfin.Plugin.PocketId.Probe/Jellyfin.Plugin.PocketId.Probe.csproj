@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only plugin that proves assumptions inside a lab Jellyfin. Never packaged or released. -->
+  <Import Project="../../build/PluginDependencies.props" />
+</Project>

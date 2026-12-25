@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jellyfin.Plugin.PocketId/Jellyfin.Plugin.PocketId.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jellyfin.Plugin.PocketId.LabTests/Jellyfin.Plugin.PocketId.LabTests.csproj" />
+    <Project Path="tests/Jellyfin.Plugin.PocketId.Probe/Jellyfin.Plugin.PocketId.Probe.csproj" />
+    <Project Path="tests/Jellyfin.Plugin.PocketId.Testing/Jellyfin.Plugin.PocketId.Testing.csproj" />
+    <Project Path="tests/Jellyfin.Plugin.PocketId.Tests/Jellyfin.Plugin.PocketId.Tests.csproj" />
+  </Folder>
+</Solution>
