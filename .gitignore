@@ -1,0 +1,35 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+*.binlog
+
+# Lab tools, data and generated credentials (the lab belongs outside the repository)
+/lab/
+/.lab/
+credentials*.json
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+*.pid
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+secrets*.json
+
+# Editors, operating systems and Python
+.vs/
+.vscode/
+.idea/
+*.user
+.DS_Store
+__pycache__/
+*.pyc
