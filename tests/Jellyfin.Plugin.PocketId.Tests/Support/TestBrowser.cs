@@ -19,7 +19,7 @@ internal sealed partial class TestBrowser : IDisposable
 
     public CookieContainer Cookies { get; } = new();
 
-    public Cookie? SignInCookie => Cookies.GetCookies(new Uri(_host.PublicUrl))["PocketId"];
+    public Cookie? TicketCookie => Cookies.GetCookies(new Uri(_host.PublicUrl))["PocketId"];
 
     public void Dispose() => _http.Dispose();
 

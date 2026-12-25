@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using Jellyfin.Plugin.PocketId.Accounts;
 using Jellyfin.Plugin.PocketId.Testing;
 using Jellyfin.Plugin.PocketId.Tests.Support;
@@ -169,6 +170,92 @@ public sealed class SignInTests : HostTest
     }
 
     [Fact]
+    public async Task Two_answers_for_one_start_make_one_sign_in()
+    {
+        // Somebody at Pocket ID can ask twice with the address of one start, and gets two good codes.
+        var start = await Browser.StartAsync();
+        var callbacks = new List<string>();
+        for (var i = 0; i < 6; i++)
+        {
+            using var authorized = await Browser.GetAsync(start);
+            callbacks.Add(authorized.Headers.Location!.AbsoluteUri);
+        }
+
+        // The browser keeps the cookie, whatever it is told.
+        var cookies = Browser.Cookies.GetCookieHeader(new Uri(Host.PublicUrl));
+        var answers = await Task.WhenAll(callbacks.Take(5).Select(c => GetWithAsync(cookies, c)));
+        Assert.Single(answers, a => a == HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.BadRequest, await GetWithAsync(cookies, callbacks[5]));
+    }
+
+    [Fact]
+    public async Task Sign_ins_in_several_tabs_do_not_disturb_each_other()
+    {
+        var first = await Browser.AuthorizeAsync("?returnUrl=%2Fweb%2F%231");
+        var second = await Browser.AuthorizeAsync("?returnUrl=%2Fweb%2F%232");
+        foreach (var (callback, page) in new[] { (second, "2"), (first, "1") })
+        {
+            using var response = await Browser.CompleteAsync(await Browser.GetTicketAsync(callback));
+            var answer = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            Assert.Equal($"{Host.PublicUrl}/web/#{page}", answer["returnUrl"]!.GetValue<string>());
+        }
+    }
+
+    [Fact]
+    public async Task A_browser_keeps_only_the_latest_sign_ins()
+    {
+        var callbacks = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            callbacks.Add(await Browser.AuthorizeAsync());
+            Host.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(3, Browser.Cookies.Count);
+        await AssertRefusedAsync(await Browser.GetAsync(callbacks[1]), HttpStatusCode.BadRequest, StartAgain);
+        foreach (var callback in callbacks.Skip(2))
+        {
+            await Browser.GetTicketAsync(callback);
+        }
+    }
+
+    [Fact]
+    public async Task Any_number_of_starts_by_strangers_leaves_a_sign_in_alone()
+    {
+        var callback = await Browser.AuthorizeAsync();
+        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        await Parallel.ForAsync(0, 5500, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (_, cancel) =>
+        {
+            using var response = await http.GetAsync(new Uri($"{Host.PublicUrl}/PocketId/start"), cancel);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        });
+        await Browser.GetTicketAsync(callback);
+    }
+
+    [Fact]
+    public async Task What_the_browser_keeps_for_a_sign_in_is_small_unreadable_and_worthless_after_a_restart()
+    {
+        var path = "/web/#/" + string.Concat(Enumerable.Repeat("a&'+", 254));
+        var start = await Browser.StartAsync("?returnUrl=" + Uri.EscapeDataString(path));
+        var kept = Browser.Cookies.GetCookieHeader(new Uri(Host.PublicUrl));
+        Assert.InRange(kept.Length, 300, 3000);
+        var nonce = QueryHelpers.ParseQuery(new Uri(start).Query)["nonce"].ToString();
+        var decoded = Encoding.Latin1.GetString(WebEncoders.Base64UrlDecode(kept.Split('=', 2)[1]));
+        Assert.DoesNotContain(nonce, kept + decoded, StringComparison.Ordinal);
+        Assert.DoesNotContain("/web/", kept + decoded, StringComparison.Ordinal);
+
+        var answer = await Browser.SignInAsync("?returnUrl=" + Uri.EscapeDataString(path));
+        Assert.Equal(Host.PublicUrl + path, answer["returnUrl"]!.GetValue<string>());
+        answer = await Browser.SignInAsync("?returnUrl=" + Uri.EscapeDataString(path.Replace('a', '<')));
+        Assert.Equal(Host.PublicUrl + "/web/", answer["returnUrl"]!.GetValue<string>());
+
+        using var authorized = await Browser.GetAsync(start);
+        await Host.RestartAsync();
+        await AssertRefusedAsync(
+            await Browser.GetAsync(authorized.Headers.Location!.AbsoluteUri), HttpStatusCode.BadRequest, StartAgain);
+    }
+
+    [Fact]
     public async Task An_old_callback_is_refused()
     {
         var callback = await Browser.AuthorizeAsync();
@@ -226,11 +313,21 @@ public sealed class SignInTests : HostTest
     public async Task An_altered_cookie_is_refused()
     {
         var callback = await Browser.AuthorizeAsync();
-        Browser.SignInCookie!.Value = Secrets.New();
+        var cookie = Assert.Single(Browser.Cookies.GetAllCookies());
+        cookie.Value = (cookie.Value[0] == 'A' ? "B" : "A") + cookie.Value[1..];
         await AssertRefusedAsync(await Browser.GetAsync(callback), HttpStatusCode.BadRequest, StartAgain);
 
+        // The cookie of another attempt under the name of this one.
+        var callbacks = new[] { await Browser.AuthorizeAsync(), await Browser.AuthorizeAsync() };
+        var cookies = Browser.Cookies.GetAllCookies().ToList();
+        (cookies[^1].Value, cookies[^2].Value) = (cookies[^2].Value, cookies[^1].Value);
+        foreach (var other in callbacks)
+        {
+            await AssertRefusedAsync(await Browser.GetAsync(other), HttpStatusCode.BadRequest, StartAgain);
+        }
+
         var ticket = await Browser.GetTicketAsync(await Browser.AuthorizeAsync());
-        Browser.SignInCookie!.Value = Secrets.New();
+        Browser.TicketCookie!.Value = Secrets.New();
         await AssertRefusedAsync(await Browser.CompleteAsync(ticket), HttpStatusCode.BadRequest, "expired");
         Assert.Empty(Host.Jellyfin.Devices);
     }
@@ -431,7 +528,7 @@ public sealed class SignInTests : HostTest
 
         Assert.Contains("refused", Host.Log.Text, StringComparison.Ordinal);
         Assert.All(
-            [.. secrets, .. Host.Issuer.IdTokens, token, Browser.SignInCookie!.Value, Host.Issuer.Subject, "alice"],
+            [.. secrets, .. Host.Issuer.IdTokens, token, Browser.TicketCookie!.Value, Host.Issuer.Subject, "alice"],
             s => Assert.DoesNotContain(s, Host.Log.Text, StringComparison.Ordinal));
     }
 
@@ -449,6 +546,15 @@ public sealed class SignInTests : HostTest
             await browser.GetAsync($"{host.PublicUrl}/PocketId/callback?state=a&code=b"), HttpStatusCode.ServiceUnavailable, title);
         using var complete = await browser.CompleteAsync("ticket");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, complete.StatusCode);
+    }
+
+    private static async Task<HttpStatusCode> GetWithAsync(string cookies, string address)
+    {
+        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.Add("Cookie", cookies);
+        using var response = await http.SendAsync(request);
+        return response.StatusCode;
     }
 
     private void AssertNothingHappened()

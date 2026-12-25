@@ -84,6 +84,21 @@ public sealed class LinkTests : HostTest
     }
 
     [Fact]
+    public async Task One_users_many_requests_to_link_leave_those_of_others_alone()
+    {
+        SignInToJellyfin("alice");
+        await BeginAsync(Browser);
+        SignInToJellyfin("other");
+        using var other = Host.NewBrowser();
+        for (var i = 0; i < 1100; i++)
+        {
+            await BeginAsync(other);
+        }
+
+        await Browser.StartAsync("?link=true");
+    }
+
+    [Fact]
     public async Task An_attacker_cannot_attach_their_identity_to_a_victims_account()
     {
         // The victim asked to link and has the cookie; the attacker sends the end of their own sign-in.

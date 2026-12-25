@@ -47,13 +47,9 @@ public sealed class SignInController(
             }
         }
 
-        var attempt = await pocketId.StartAsync(settings).ConfigureAwait(false);
-        var browser = BrowserCookies.Set(
-            Response, settings, BrowserCookies.SignIn, SameSiteMode.Lax, SignInRequests.SignInLifetime);
-        requests.SignIns.Add(
-            attempt.State.State,
-            new PendingSignIn(attempt, Secrets.Hash(browser), ReturnUrl.Create(settings, returnUrl), intent));
-        return Redirect(attempt.State.StartUrl);
+        var (address, attempt) = await pocketId.StartAsync(settings).ConfigureAwait(false);
+        requests.Keep(HttpContext, settings, new PendingSignIn(attempt, ReturnUrl.Create(settings, returnUrl), intent));
+        return Redirect(address);
     });
 
     /// <summary>Receives the browser back from Pocket ID.</summary>
@@ -69,9 +65,7 @@ public sealed class SignInController(
 
         return PageAsync(async settings =>
         {
-            // Taken before anything is checked: whatever happens next, it was used.
-            var pending = query.Length <= 4096 ? requests.SignIns.Take(state) : null;
-            if (pending is null || !IsBrowser(settings, pending.Browser) || !IsSameClient(settings, pending.Attempt.Settings))
+            if (query.Length > 4096 || requests.Take(HttpContext, settings, state) is not { } pending)
             {
                 return Pages.Refused(Response, Refusal.Expired, settings);
             }
@@ -83,11 +77,15 @@ public sealed class SignInController(
 
             if (error is not null)
             {
-                BrowserCookies.Delete(Response, settings, BrowserCookies.SignIn);
                 return Pages.Refused(Response, Refusal.Declined, settings);
             }
 
-            var identity = await pocketId.FinishAsync(pending.Attempt, query, HttpContext.RequestAborted).ConfigureAwait(false);
+            var identity = await pocketId.FinishAsync(settings, pending.Attempt, query, HttpContext.RequestAborted).ConfigureAwait(false);
+            if (!requests.TryUse(pending, identity.Person))
+            {
+                return Pages.Refused(Response, Refusal.Expired, settings);
+            }
+
             return pending.Link is { } link
                 ? ConfirmLink(settings, identity, pending, link)
                 : await IssueTicketAsync(settings, identity, pending).ConfigureAwait(false);
@@ -109,7 +107,7 @@ public sealed class SignInController(
             return Refuse(Refusal.Expired);
         }
 
-        BrowserCookies.Delete(Response, settings, BrowserCookies.SignIn);
+        BrowserCookies.Delete(Response, settings, BrowserCookies.Ticket);
         if (ticket.Link is { } link)
         {
             await accounts.LinkOwnAsync(ticket.Identity, link.UserId, link.TokenHash).ConfigureAwait(false);
@@ -155,17 +153,13 @@ public sealed class SignInController(
         accounts.RequireLinkable(userId);
         var cookie = BrowserCookies.Set(
             Response, settings, BrowserCookies.Link, SameSiteMode.Strict, SignInRequests.IntentLifetime);
-        requests.Intents.Add(cookie, new LinkIntent(userId, Secrets.Hash(token)));
+        requests.Intents.Add(cookie, userId, new LinkIntent(userId, Secrets.Hash(token)));
         return Task.FromResult<IActionResult>(
             Ok(new LinkResponse { StartUrl = settings.PublicUrl + "/PocketId/start?link=true" }));
     });
 
     private static bool IsPrintable(string? text, int limit) =>
         !string.IsNullOrWhiteSpace(text) && text.Length <= limit && text.All(c => c is >= ' ' and <= '~');
-
-    // The group is read from the settings the attempt began with, so a change of any of these ends it.
-    private static bool IsSameClient(PocketIdSettings now, PocketIdSettings then) =>
-        now with { RecoveryAdminId = then.RecoveryAdminId, ScimGroupId = then.ScimGroupId } == then;
 
     private static ObjectResult Refuse(Refusal refusal) => new(new RefusalResponse
     {
@@ -177,14 +171,15 @@ public sealed class SignInController(
     private string? Single(string name) => Request.Query[name] is [{ Length: > 0 } value] ? value : null;
 
     private bool IsBrowser(PocketIdSettings settings, string expected) =>
-        BrowserCookies.Get(Request, settings, BrowserCookies.SignIn) is { Length: > 0 and <= 256 } cookie
+        BrowserCookies.Get(Request, settings, BrowserCookies.Ticket) is { Length: > 0 and <= 256 } cookie
         && Secrets.Hash(cookie) == expected;
 
     private async Task<IActionResult> IssueTicketAsync(PocketIdSettings settings, PocketIdIdentity identity, PendingSignIn pending)
     {
         var userId = await accounts.PrepareSignInAsync(identity).ConfigureAwait(false);
         var ticket = Secrets.New();
-        requests.Tickets.Add(ticket, new Ticket(identity, userId, NewBrowser(settings, SignInRequests.TicketLifetime), pending.ReturnUrl, null));
+        requests.Tickets.Add(
+            ticket, identity.Person, new Ticket(identity, userId, NewBrowser(settings, SignInRequests.TicketLifetime), pending.ReturnUrl, null));
         return Pages.SigningIn(Response, settings, ticket);
     }
 
@@ -198,12 +193,12 @@ public sealed class SignInController(
 
         var ticket = Secrets.New();
         requests.LinkTickets.Add(
-            ticket, new Ticket(identity, user.Id, NewBrowser(settings, SignInRequests.LinkTicketLifetime), pending.ReturnUrl, link));
+            ticket, identity.Person, new Ticket(identity, user.Id, NewBrowser(settings, SignInRequests.LinkTicketLifetime), pending.ReturnUrl, link));
         return Pages.ConfirmLink(Response, settings, ticket, identity.Username ?? identity.Person.Subject, user.Name);
     }
 
     private string NewBrowser(PocketIdSettings settings, TimeSpan lifetime) => Secrets.Hash(
-        BrowserCookies.Set(Response, settings, BrowserCookies.SignIn, SameSiteMode.Strict, lifetime));
+        BrowserCookies.Set(Response, settings, BrowserCookies.Ticket, SameSiteMode.Strict, lifetime));
 
     private async Task<IActionResult> PageAsync(Func<PocketIdSettings, Task<IActionResult>> action)
     {

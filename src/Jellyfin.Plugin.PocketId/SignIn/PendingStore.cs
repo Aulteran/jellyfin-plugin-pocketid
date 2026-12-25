@@ -1,14 +1,15 @@
 namespace Jellyfin.Plugin.PocketId.SignIn;
 
 /// <summary>
-/// Short-lived, single-use values in memory. When it is full the oldest entry goes, so someone who
-/// starts thousands of sign-ins cannot stop others from starting one.
+/// Short-lived, single-use values in memory, each made for somebody who has proved who they are. When someone has too
+/// many, their own oldest one goes, so nobody can push out those of others.
 /// </summary>
 /// <typeparam name="T">What is kept.</typeparam>
 /// <param name="time">The clock.</param>
 /// <param name="lifetime">How long an entry can be used.</param>
-/// <param name="capacity">The most entries to keep.</param>
-public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int capacity)
+/// <param name="capacity">The most entries to keep. The oldest goes when it is full.</param>
+/// <param name="perOwner">The most entries to keep for one owner.</param>
+public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int capacity, int perOwner)
     where T : class
 {
     private readonly Lock _lock = new();
@@ -29,18 +30,24 @@ public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int ca
 
     /// <summary>Keeps a value.</summary>
     /// <param name="key">The secret that will be used to ask for it. Only its hash is kept.</param>
+    /// <param name="owner">Who it is for.</param>
     /// <param name="value">The value.</param>
-    public void Add(string key, T value)
+    public void Add(string key, object owner, T value)
     {
         lock (_lock)
         {
             RemoveExpired();
-            if (_entries.Count >= capacity)
+            var own = _oldestFirst.Where(e => e.Owner.Equals(owner)).ToList();
+            if (own.Count >= perOwner)
             {
-                RemoveOldest();
+                Remove(_entries[own[0].Key]);
+            }
+            else if (_entries.Count >= capacity)
+            {
+                Remove(_oldestFirst.First!);
             }
 
-            var entry = new Entry(Secrets.Hash(key), value, time.GetUtcNow() + lifetime);
+            var entry = new Entry(Secrets.Hash(key), owner, value, time.GetUtcNow() + lifetime);
             _entries.Add(entry.Key, _oldestFirst.AddLast(entry));
         }
     }
@@ -58,12 +65,12 @@ public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int ca
         lock (_lock)
         {
             RemoveExpired();
-            if (!_entries.Remove(Secrets.Hash(key), out var node))
+            if (!_entries.TryGetValue(Secrets.Hash(key), out var node))
             {
                 return null;
             }
 
-            _oldestFirst.Remove(node);
+            Remove(node);
             return node.Value.Value;
         }
     }
@@ -72,15 +79,15 @@ public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int ca
     {
         while (_oldestFirst.First is { } oldest && oldest.Value.Expires <= time.GetUtcNow())
         {
-            RemoveOldest();
+            Remove(oldest);
         }
     }
 
-    private void RemoveOldest()
+    private void Remove(LinkedListNode<Entry> node)
     {
-        _entries.Remove(_oldestFirst.First!.Value.Key);
-        _oldestFirst.RemoveFirst();
+        _entries.Remove(node.Value.Key);
+        _oldestFirst.Remove(node);
     }
 
-    private sealed record Entry(string Key, T Value, DateTimeOffset Expires);
+    private sealed record Entry(string Key, object Owner, T Value, DateTimeOffset Expires);
 }

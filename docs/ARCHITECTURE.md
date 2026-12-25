@@ -69,12 +69,14 @@ plain text, because Jellyfin has no protected storage for plugins.
 | `POST /PocketId/complete` | Everyone | Exchanges the ticket for a Jellyfin session |
 | `POST /PocketId/link` | Signed-in users | Begins linking the caller's account; open the returned address in the same browser |
 
-1. **Start** makes state, nonce and PKCE verifier, and a random cookie. In memory it keeps the attempt
-   under the state's hash, with the cookie's hash, for 10 minutes.
-2. **Callback** takes the attempt out of memory before it checks anything, so it works once. The cookie must match. `IdTokenValidator`
+1. **Start** makes state, nonce and PKCE verifier. Together with the time, the return address, a request to link and
+   a hash of the settings they go into a cookie that is encrypted and authenticated with a key that is only in memory. The server keeps
+   nothing: anybody can start a sign-in, so this must not cost memory or push out somebody else's.
+2. **Callback** needs the cookie that belongs to the state, not older than 10 minutes and made with the same settings. `IdTokenValidator`
    checks signature, algorithm, type, issuer, audience and lifetime; `PocketIdClient` checks nonce,
-   `sub` and the group. The person's account is found or created. The page gets a ticket for one minute,
-   tied to a new cookie.
+   `sub` and the group. Only now, when it is known who it is, `SignInRequests.TryUse` remembers the state for as long as the cookie could
+   come again, so a sign-in counts once. When that memory is full (10,000, and 200 for one person), it refuses and forgets nothing.
+   Then the person's account is found or created. The page gets a ticket for one minute, tied to a new cookie.
 3. **Complete** takes the ticket out, compares the cookie and `Origin`, makes Jellyfin's own checks and
    starts the session. The token is only in this answer, never in an address.
 
@@ -92,8 +94,11 @@ Things that are easy to break:
 - **Jellyfin's checks.** `AuthenticateDirect` does not look at disabled accounts, remote access or
   schedules. `JellyfinServer.CheckSignIn` does. Compare it with `UserManager.AuthenticateUser` for
   every new Jellyfin version.
-- **Cookies** are `__Host-` cookies on HTTPS, which need the path `/`. All tabs of a browser share one,
-  so of two sign-ins at the same moment only the later one succeeds.
+- **Cookies** are `__Host-` cookies on HTTPS, which need the path `/`. Each sign-in under way
+  has its own, named after its state, so several tabs work. A browser keeps the latest three. The return address may have 1024
+  characters, so that each stays below the 4 KB that browsers allow and all together below what proxies usually allow.
+- **Tickets and requests to link** are in memory (`PendingStore`), and only for people who have proved who they are.
+  Whoever has more than 20 loses their own oldest one.
 - **Pushed authorization requests** are off, because they would let anyone make Pocket ID store data.
   The Pocket ID client must not require them.
 - **One host.** Pocket ID's published addresses must be on the issuer's host. A setup where the token

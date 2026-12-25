@@ -31,12 +31,16 @@ public sealed class PocketIdSignInException(SignInFailure failure, string reason
 }
 
 /// <summary>A sign-in that has been sent to Pocket ID.</summary>
-/// <param name="State">What OidcClient needs to finish it.</param>
+/// <param name="State">The OAuth state, which comes back in the callback's address.</param>
+/// <param name="Verifier">The PKCE verifier. Without it the code is worth nothing.</param>
 /// <param name="Nonce">The nonce the ID token must repeat.</param>
-/// <param name="Settings">The settings it was started with.</param>
 /// <param name="StartedAt">When.</param>
-public sealed record AuthorizationAttempt(
-    AuthorizeState State, string Nonce, PocketIdSettings Settings, DateTimeOffset StartedAt);
+public sealed record AuthorizationAttempt(string State, string Verifier, string Nonce, DateTimeOffset StartedAt)
+{
+    /// <summary>Leaves the secrets out.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(AuthorizationAttempt);
+}
 
 /// <summary>Talks to Pocket ID: code flow with PKCE, state and nonce.</summary>
 public sealed class PocketIdClient : IDisposable
@@ -66,26 +70,27 @@ public sealed class PocketIdClient : IDisposable
 
     /// <summary>Prepares the address to send the browser to.</summary>
     /// <param name="settings">The settings.</param>
-    /// <returns>The attempt.</returns>
+    /// <returns>The address, and what is needed to finish.</returns>
     /// <exception cref="PocketIdSignInException">Pocket ID cannot be used.</exception>
-    public async Task<AuthorizationAttempt> StartAsync(PocketIdSettings settings)
+    public async Task<(string Address, AuthorizationAttempt Attempt)> StartAsync(PocketIdSettings settings)
     {
         var client = await GetStartClientAsync(settings).ConfigureAwait(false);
         var nonce = Secrets.New();
         var state = await client.PrepareLoginAsync(new Parameters { { "nonce", nonce } }).ConfigureAwait(false);
         return state.IsError
             ? throw new PocketIdSignInException(SignInFailure.Unreachable, "authorization_request_failed")
-            : new AuthorizationAttempt(state, nonce, settings, _time.GetUtcNow());
+            : (state.StartUrl, new AuthorizationAttempt(state.State, state.CodeVerifier, nonce, _time.GetUtcNow()));
     }
 
     /// <summary>Exchanges the code and checks the ID token and the group.</summary>
+    /// <param name="settings">The settings, which must be those the attempt began with.</param>
     /// <param name="attempt">The attempt the answer belongs to.</param>
     /// <param name="query">The callback's query string.</param>
     /// <param name="cancellationToken">Stops waiting for Pocket ID.</param>
     /// <returns>Who signed in.</returns>
     /// <exception cref="PocketIdSignInException">The sign-in does not count.</exception>
     public async Task<PocketIdIdentity> FinishAsync(
-        AuthorizationAttempt attempt, string query, CancellationToken cancellationToken)
+        PocketIdSettings settings, AuthorizationAttempt attempt, string query, CancellationToken cancellationToken)
     {
         // Pocket ID looks up the groups while it answers the request that follows.
         var askedAt = _time.GetUtcNow();
@@ -93,8 +98,14 @@ public sealed class PocketIdClient : IDisposable
         try
         {
             // A new client reads Pocket ID's current keys, so a changed key needs no restart.
-            result = await CreateClient(attempt.Settings, refresh: true)
-                .ProcessResponseAsync(query, attempt.State, null, cancellationToken).ConfigureAwait(false);
+            var state = new AuthorizeState
+            {
+                State = attempt.State,
+                CodeVerifier = attempt.Verifier,
+                RedirectUri = CallbackUrl(settings),
+            };
+            result = await CreateClient(settings, refresh: true)
+                .ProcessResponseAsync(query, state, null, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not PocketIdSignInException)
         {
@@ -129,14 +140,14 @@ public sealed class PocketIdClient : IDisposable
         // Exactly this name, in a list. No claim, or one of another shape, means no access.
         if (!token.TryGetProperty("groups", out var groups) || groups.ValueKind != JsonValueKind.Array
             || !groups.EnumerateArray().Any(g => g.ValueKind == JsonValueKind.String
-                && string.Equals(g.GetString(), attempt.Settings.GroupName, StringComparison.Ordinal)))
+                && string.Equals(g.GetString(), settings.GroupName, StringComparison.Ordinal)))
         {
             throw new PocketIdSignInException(SignInFailure.NotInGroup, "not_in_group");
         }
 
         var session = Text(token, "sid");
         return new PocketIdIdentity(
-            new PersonKey(attempt.Settings.IssuerUrl, subject!),
+            new PersonKey(settings.IssuerUrl, subject!),
             Text(token, "preferred_username"),
             session is { Length: > 0 and <= 255 } ? session : null)
         {
@@ -156,6 +167,8 @@ public sealed class PocketIdClient : IDisposable
 
     /// <inheritdoc />
     public void Dispose() => _handler.Dispose();
+
+    private static string CallbackUrl(PocketIdSettings settings) => settings.PublicUrl + "/PocketId/callback";
 
     private static PocketIdSignInException NotTrusted(string reason) => new(SignInFailure.NotTrusted, reason);
 
@@ -212,7 +225,7 @@ public sealed class PocketIdClient : IDisposable
         Authority = settings.IssuerUrl,
         ClientId = settings.ClientId,
         ClientSecret = settings.ClientSecret,
-        RedirectUri = settings.PublicUrl + "/PocketId/callback",
+        RedirectUri = CallbackUrl(settings),
         Scope = "openid profile groups",
         StateLength = 32,
         LoadProfile = false,
