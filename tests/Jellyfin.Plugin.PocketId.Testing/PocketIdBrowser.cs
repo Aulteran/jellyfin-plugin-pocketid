@@ -24,18 +24,26 @@ public sealed class PocketIdBrowser(Lab lab) : IDisposable
         response.EnsureSuccessStatusCode();
     }
 
-    /// <summary>Signs out of Pocket ID by ending this browser's own session.</summary>
+    /// <summary>Signs out of Pocket ID by ending this browser's own session, and no other browser's.</summary>
     /// <returns>A task.</returns>
     public async Task SignOutAsync()
     {
         var sessions = await _http.GetFromJsonAsync<JsonNode>($"{lab.PocketIdUrl}/api/sessions");
         var list = sessions as JsonArray ?? (JsonArray)sessions!["data"]!;
-        foreach (var session in list)
+        foreach (var session in list.Where(s => s!["current"]!.GetValue<bool>()))
         {
             using var response = await _http.DeleteAsync(
                 new Uri($"{lab.PocketIdUrl}/api/sessions/{session!["id"]!.GetValue<string>()}"));
             response.EnsureSuccessStatusCode();
         }
+    }
+
+    /// <summary>Takes back the person's consent for the app, as on Pocket ID's page "My apps".</summary>
+    /// <returns>A task.</returns>
+    public async Task RevokeAppAsync()
+    {
+        using var response = await _http.DeleteAsync(new Uri($"{lab.PocketIdUrl}/api/users/me/authorized-clients/{lab.ClientId}"));
+        response.EnsureSuccessStatusCode();
     }
 
     /// <summary>Opens an authorization address and follows Pocket ID until it returns to the app.</summary>

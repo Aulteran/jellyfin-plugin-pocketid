@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Jellyfin.Plugin.PocketId.Testing;
 using Xunit.Abstractions;
@@ -82,4 +83,56 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
     }
 
     protected Task<HttpStatusCode> TokenStatusAsync(string token) => StatusAsync(HttpMethod.Get, "/Users/Me", null, token);
+
+    /// <summary>Signs a TV in with Quick Connect: it shows a code, and someone who is signed in confirms it.</summary>
+    protected async Task<string> QuickConnectAsync(string token)
+    {
+        var television = NewName("lab-tv");
+        var started = await SendAsync(HttpMethod.Post, "/QuickConnect/Initiate", null);
+        var code = Text(started["Code"]);
+        await Lab.JellyfinAsync(HttpMethod.Post, $"/QuickConnect/Authorize?code={code}", null, token);
+        var session = await SendAsync(
+            HttpMethod.Post, "/Users/AuthenticateWithQuickConnect", new { Secret = Text(started["Secret"]) });
+        return Text(session["AccessToken"]);
+
+        async Task<JsonNode> SendAsync(HttpMethod method, string path, object? body)
+        {
+            using var request = new HttpRequestMessage(method, Lab.JellyfinUrl + path);
+            request.Headers.TryAddWithoutValidation(
+                "Authorization", $"MediaBrowser Client=\"Lab TV\", Device=\"TV\", DeviceId=\"{television}\", Version=\"1\"");
+            request.Content = body is null ? null : JsonContent.Create(body);
+            using var response = await Lab.Http.SendAsync(request);
+            var content = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, $"{path}: {(int)response.StatusCode} {content}");
+            return JsonNode.Parse(content)!;
+        }
+    }
+
+    /// <summary>Signs in with a password as an app of its own, so that no other session ends.</summary>
+    /// <returns>The status, and the token if it worked.</returns>
+    protected async Task<(HttpStatusCode Status, string? Token)> PasswordAsync(string name, string password, string app = "Lab app")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Lab.JellyfinUrl}/Users/AuthenticateByName")
+        {
+            Content = JsonContent.Create(new Dictionary<string, string> { ["Username"] = name, ["Pw"] = password }),
+        };
+        request.Headers.TryAddWithoutValidation(
+            "Authorization", $"MediaBrowser Client=\"{app}\", Device=\"Lab\", DeviceId=\"{NewName("lab-app")}\", Version=\"1\"");
+        using var response = await Lab.Http.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, response.IsSuccessStatusCode ? Text(JsonNode.Parse(content)!["AccessToken"]) : null);
+    }
+
+    /// <summary>Waits until a token has stopped working and returns how long that took.</summary>
+    protected async Task<TimeSpan> WaitForEndAsync(string token)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (await TokenStatusAsync(token) != HttpStatusCode.Unauthorized)
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), "The session is still there after 20 seconds.");
+            await Task.Delay(50);
+        }
+
+        return watch.Elapsed;
+    }
 }

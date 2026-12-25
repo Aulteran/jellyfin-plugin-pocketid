@@ -352,7 +352,8 @@ def admin_token(lab):
     credentials = lab.jellyfin_credentials()
     if not credentials:
         raise LabError("Jellyfin has not been seeded. Run `seed` first.")
-    admin = credentials["users"]["admin"]
+    # The recovery administrator, because their password works in every password mode.
+    admin = credentials["users"]["recovery"]
     return jellyfin_login(lab, admin["name"], admin["password"])["AccessToken"]
 
 
@@ -582,6 +583,7 @@ def seed_pocketid(lab):
     client = pocketid_api(lab, "POST", "/admin/clients", {
         "name": "Jellyfin lab", "callbackURLs": [
             f"{lab.jellyfin_url}/PocketId/callback", f"{lab.jellyfin_url}{BASE_PATH}/PocketId/callback"],
+        "backchannelLogoutURL": f"{lab.jellyfin_url}/PocketId/backchannel-logout",
         "isPublic": False, "pkceEnabled": True, "skipConsent": True, "isGroupRestricted": True})
     pocketid_api(lab, "PUT", f"/admin/clients/{client['id']}/allowed-user-groups", {
         "userGroupIds": [group]})
@@ -831,11 +833,15 @@ def rounds(lab):
         unload_probe(lab)
         lab_tests(lab, "ProbeRemoved")
         lab_tests(lab, "Scim")
-        lab_tests(lab, "ScimBeforeStop")
+        lab_tests(lab, "SignOut")
+        lab_tests(lab, "Passwords")
+        lab_tests(lab, "BeforeStop")
+        restart_jellyfin(lab)
+        lab_tests(lab, "PasswordsRestarted")
         unload_plugin(lab)
-        lab_tests(lab, "ScimStopped")
+        lab_tests(lab, "Stopped")
         load_plugin(lab, archive)
-        lab_tests(lab, "ScimAfterStop")
+        lab_tests(lab, "AfterStop")
         lab_tests(lab, "Logs")
         health(lab)
     finally:

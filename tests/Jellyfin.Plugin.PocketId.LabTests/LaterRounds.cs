@@ -98,7 +98,7 @@ public class BasePathTests(ITestOutputHelper output) : SignInTest(output)
 }
 
 /// <summary>Runs just before the plugin is taken away.</summary>
-[Trait("Lab", "ScimBeforeStop")]
+[Trait("Lab", "BeforeStop")]
 public class ScimBeforeStopTests(ITestOutputHelper output) : ScimTest(output)
 {
     [Fact]
@@ -119,7 +119,7 @@ public class ScimBeforeStopTests(ITestOutputHelper output) : ScimTest(output)
 }
 
 /// <summary>Runs while Jellyfin is running without the plugin.</summary>
-[Trait("Lab", "ScimStopped")]
+[Trait("Lab", "Stopped")]
 public class ScimStoppedTests(ITestOutputHelper output) : SignInTest(output)
 {
     [Fact]
@@ -135,7 +135,7 @@ public class ScimStoppedTests(ITestOutputHelper output) : SignInTest(output)
 }
 
 /// <summary>Runs when the plugin is back.</summary>
-[Trait("Lab", "ScimAfterStop")]
+[Trait("Lab", "AfterStop")]
 public class ScimAfterStopTests(ITestOutputHelper output) : ScimTest(output, keepLinks: true)
 {
     [Fact]
@@ -151,6 +151,114 @@ public class ScimAfterStopTests(ITestOutputHelper output) : ScimTest(output, kee
         Assert.False(await IsDisabledAsync(Text(people["twoUser"])));
         Assert.False((bool)(await GetUserAsync(Text(people["twoUser"])))["Policy"]!["EnableAllFolders"]!);
         Evidence("plugin not running: enabled and disabled by hand stays disabled; only the libraries changed is enabled again, with the new libraries");
+    }
+}
+
+/// <summary>Leaves refused accounts for a restart and for the time without the plugin.</summary>
+[Trait("Lab", "BeforeStop")]
+public class PasswordsBeforeStopTests(ITestOutputHelper output) : PasswordTest(output, keepLinks: true)
+{
+    [Fact]
+    public async Task Passwords_stay_refused_when_the_plugin_stops()
+    {
+        var file = new JsonObject();
+        foreach (var name in new[] { "one", "two", "three" })
+        {
+            var user = await CreateUserAsync();
+            await SetPolicyAsync(user.Id, "LoginAttemptsBeforeLockout", 3);
+            file[name] = new JsonObject { ["name"] = user.Name, ["password"] = user.Password, ["id"] = user.Id };
+        }
+
+        await SetModeAsync("RefuseEveryone");
+        await File.WriteAllTextAsync(RefusedFile, file.ToJsonString());
+    }
+}
+
+/// <summary>Runs after a restart with the plugin.</summary>
+[Trait("Lab", "PasswordsRestarted")]
+public class PasswordsRestartedTests(ITestOutputHelper output) : PasswordTest(output, keepLinks: true)
+{
+    [Fact]
+    public async Task Passwords_are_still_refused()
+    {
+        Assert.Equal("RefuseEveryone", Text((await AdminAsync(HttpMethod.Get, "passwords"))!["mode"]));
+        foreach (var user in await ReadRefusedAsync())
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, await TryAsync(user));
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(Lab.JellyfinUser("recovery")));
+        Evidence("after a restart: refused with 403, recovery administrator OK");
+    }
+}
+
+/// <summary>Runs while Jellyfin is running without the plugin. Phase 5 writes the uninstall guide from this.</summary>
+[Trait("Lab", "Stopped")]
+public class PasswordsStoppedTests(ITestOutputHelper output) : PasswordTest(output, keepLinks: true), IAsyncLifetime
+{
+    // There is no plugin to talk to.
+    Task IAsyncLifetime.InitializeAsync() => Task.CompletedTask;
+
+    Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task Without_the_plugin_refused_accounts_stay_closed_until_an_administrator_opens_them()
+    {
+        var token = await AdminTokenAsync();
+        var (one, two, three) = await ReadRefusedAsync() is [var a, var b, var c] ? (a, b, c) : throw new InvalidOperationException();
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(Lab.JellyfinUser("recovery")));
+
+        // Three wrong answers in a row, because Jellyfin now counts: the account is locked like any other.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(one.Name, one.Password)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(one.Name, one.Password)).Status);
+        Assert.False((bool)(await GetUserAsync(one.Id))["Policy"]!["IsDisabled"]!);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(one.Name, one.Password)).Status);
+        Assert.True((bool)(await GetUserAsync(one.Id))["Policy"]!["IsDisabled"]!);
+
+        // A new password alone looks as if it had worked, and has not.
+        var changed = Guid.NewGuid().ToString();
+        await SetPasswordAsync(two.Id, changed);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(two.Name, changed)).Status);
+        Assert.Equal(Refusing, await ProviderAsync(two.Id));
+
+        // With Jellyfin's own provider, the old password is back, and a new one can be set.
+        await SetPolicyAsync(two.Id, "AuthenticationProviderId", Jellyfins);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(two.Name, string.Empty)).Status);
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(two));
+        await SetPasswordAsync(two.Id, changed);
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(two with { Password = changed }));
+        await SetPasswordAsync(two.Id, two.Password);
+
+        // Quick Connect goes on, for whoever is still signed in somewhere.
+        var session = (await PasswordAsync(two.Name, two.Password)).Token!;
+        Assert.Equal(HttpStatusCode.OK, await TokenStatusAsync(await QuickConnectAsync(session)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(three.Name, string.Empty)).Status);
+        Evidence("without the plugin: 401 for refused accounts, counted as wrong passwords (limit 3: disabled); recovery administrator OK; "
+            + "setting a password returns success and does nothing; after choosing Jellyfin's provider the old password works again");
+    }
+}
+
+/// <summary>Runs when the plugin is back.</summary>
+[Trait("Lab", "AfterStop")]
+public class PasswordsAfterStopTests(ITestOutputHelper output) : PasswordTest(output, keepLinks: true)
+{
+    [Fact]
+    public async Task The_setting_holds_again_and_can_be_undone()
+    {
+        var (one, two, three) = await ReadRefusedAsync() is [var a, var b, var c] ? (a, b, c) : throw new InvalidOperationException();
+        Assert.Equal(HttpStatusCode.Forbidden, await TryAsync(two));
+        Assert.Equal(Refusing, await ProviderAsync(two.Id));
+        await SetModeAsync("Allow");
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(two));
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(three));
+
+        // Jellyfin locked it while the plugin was gone. Only an administrator undoes that.
+        Assert.True((bool)(await GetUserAsync(one.Id))["Policy"]!["IsDisabled"]!);
+        await SetPolicyAsync(one.Id, "IsDisabled", false);
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(one));
+        Assert.DoesNotContain(
+            (await AdminAsync(HttpMethod.Get, "warnings"))!.AsArray(), w => Text(w!["kind"]).StartsWith("password", StringComparison.Ordinal));
+        Evidence("plugin back: the account opened by hand is refused again; allowed: all passwords as before, the locked account after enabling it");
     }
 }
 
@@ -176,6 +284,12 @@ public partial class LogTests(ITestOutputHelper output) : LabTest(output)
         Assert.Contains(lines, l => l.Contains("A new SCIM token was made", StringComparison.Ordinal));
 
         // None of these stops a test by itself: the repair at start, and failures nobody expected.
+        Assert.Contains(lines, l => l.Contains("/PocketId/backchannel-logout to ", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("was signed out everywhere, as Pocket ID asked", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("signed out at Pocket ID, which ended", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("The password setting was changed to RefuseEveryone", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("A logout request failed", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("Could not make the password", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("Could not finish taking access away", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("Could not look at accounts", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("A SCIM request failed", StringComparison.Ordinal));

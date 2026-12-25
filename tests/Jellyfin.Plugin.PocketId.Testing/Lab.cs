@@ -94,13 +94,21 @@ public sealed class Lab : IDisposable
         return await Http.SendAsync(request);
     }
 
-    /// <summary>Signs in as the seeded Jellyfin administrator.</summary>
+    /// <summary>Gets a seeded Jellyfin user.</summary>
+    /// <param name="key">admin, recovery, viewer or local.</param>
+    /// <returns>The user.</returns>
+    public (string Name, string Password, string Id) JellyfinUser(string key)
+    {
+        var user = _jellyfinUsers[key]!;
+        return (user["name"]!.GetValue<string>(), user["password"]!.GetValue<string>(), user["id"]!.GetValue<string>());
+    }
+
+    /// <summary>Signs in as the recovery administrator, whose password works in every password mode.</summary>
     /// <returns>An access token.</returns>
     public async Task<string> JellyfinAdminTokenAsync()
     {
-        var admin = _jellyfinUsers["admin"]!;
-        using var response = await JellyfinLoginAsync(
-            admin["name"]!.GetValue<string>(), admin["password"]!.GetValue<string>());
+        var admin = JellyfinUser("recovery");
+        using var response = await JellyfinLoginAsync(admin.Name, admin.Password);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonNode>())!["AccessToken"]!.GetValue<string>();
     }
