@@ -271,8 +271,8 @@ If Pocket ID is set to leave groups out, nobody gets access and `GET scim` says 
 
 - 16 KB per user, 4 MB per group (about 80,000 members), 1000 per page, at most 10 emails.
 - Pocket ID waits 30 seconds for each answer. All new accounts are created while it waits for the answer to
-  the group, at about SPEED. A larger first sync is reported as failed, goes on in Jellyfin, and is complete at
-  a later sync.
+  the group. In the lab that took 0.1 seconds each, so 300 new people at once just fitted. With 450 the first
+  sync was reported as failed and went on in Jellyfin; the second one completed it and the third was quiet.
 - People who were never let in are forgotten 30 days after Pocket ID last sent them.
 
 ## Facts to build on
