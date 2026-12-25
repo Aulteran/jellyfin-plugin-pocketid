@@ -111,6 +111,13 @@ public sealed class JellyfinServer(
     public uint GetDisabledVersion(Guid id) => DisabledVersionOf(Require(id));
 
     /// <inheritdoc />
+    public SignInLimits? GetSignInLimits(Guid id) => users.GetUserById(id) is not { } user ? null : new(
+        user.LoginAttemptsBeforeLockout is > 0 and var limit ? limit : null,
+        user.HasPermission(PermissionKind.EnableRemoteAccess),
+        user.AccessSchedules.Count > 0,
+        user.IsParentalScheduleAllowed());
+
+    /// <inheritdoc />
     public SignInRefusal? CheckSignIn(Guid id, IPAddress address)
     {
         // The same checks, in the same order, as UserManager.AuthenticateUser in Jellyfin 12.0.

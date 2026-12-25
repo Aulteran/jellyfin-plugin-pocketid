@@ -259,6 +259,9 @@ first kind `username` and `since`:
 |---|---|
 | `administratorWithoutAccess` | A linked administrator lost access in Pocket ID. The account is still enabled |
 | `recoveryAdministratorUnusable` | Passwords are refused and the recovery administrator could not sign in with one now |
+| `recoveryAdministratorLockout` | Jellyfin disables the recovery administrator after `detail` wrong passwords, which anybody can send |
+| `recoveryAdministratorNoRemoteAccess` | The recovery administrator may not connect from outside the local network |
+| `recoveryAdministratorSchedule`, `recoveryAdministratorClosedNow` | The recovery administrator has an access schedule. The second one: it shuts them out at this moment |
 | `passwordSettingPending` | This account could not be made to fit the password setting yet. The plugin keeps trying |
 | `passwordRefusedOutsideSetting` | This account has the refusing provider although the setting does not say so. Saving the setting again repairs it |
 | `setupAccountLeftOver` | An unfinished account that is not needed any more. An administrator can delete it |
@@ -268,6 +271,9 @@ first kind `username` and `since`:
 | `scimGroupLooksDifferent` | The group's name and the friendly name of the chosen group differ in more than capitals, spaces and signs |
 | `loginButtonOldAddress` | The login button does not lead to the public URL in the settings |
 | `jellyfinNotTested` | This Jellyfin is newer than `Compatibility.LastTested`. Also logged once at start |
+
+The four about limits of the recovery administrator come in every password mode. They may be on purpose, so nothing is refused because of them.
+The page also shows them before passwords are refused.
 
 A new kind needs a text in `admin.js`. A test fails without one.
 

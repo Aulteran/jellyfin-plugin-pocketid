@@ -362,6 +362,27 @@ public sealed class PasswordTests : HostTest
         Assert.Equal(HttpStatusCode.NoContent, await SavePolicyAsync(id, p => p.IsAdministrator = false));
     }
 
+    [Theory]
+    [InlineData("Allow")]
+    [InlineData("RefuseEveryone")]
+    public async Task What_can_shut_the_recovery_administrator_out_is_said_and_not_refused(string mode)
+    {
+        AddPeople();
+        Host.Jellyfin.Limits = new SignInLimits(5, false, true, false);
+        await PutAsync(mode);
+        Assert.Equal(mode, JsonNode.Parse((await SendAsync("GET", "passwords")).Body)!["mode"]!.GetValue<string>());
+        var warnings = JsonNode.Parse((await SendAsync("GET", "warnings")).Body)!.AsArray();
+        Assert.Equal(
+            ["recoveryAdministratorClosedNow ", "recoveryAdministratorLockout 5", "recoveryAdministratorNoRemoteAccess "],
+            warnings.Select(w => $"{Text(w!["kind"])} {Text(w["detail"])}").Order());
+        Assert.All(warnings, w => Assert.Equal(Id("recovery"), w!["userId"]!.GetValue<Guid>()));
+
+        Host.Jellyfin.Limits = new SignInLimits(null, true, true, true);
+        Assert.Equal(("recoveryAdministratorSchedule", Id("recovery")), Assert.Single(await WarningsAsync()));
+        Host.Jellyfin.Limits = new SignInLimits(null, true, false, true);
+        Assert.Empty(await WarningsAsync());
+    }
+
     [Fact]
     public async Task If_the_recovery_administrator_is_lost_all_the_same_passwords_stay_refused_with_a_warning()
     {

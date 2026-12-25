@@ -37,7 +37,8 @@ Removing the plugin does **not** open accounts whose passwords are refused. See
 [Uninstalling](UNINSTALL.md#if-the-plugin-is-already-gone).
 
 If the plugin's page says that the recovery administrator cannot sign in with a password any more, do something
-about it at once.
+about it at once. It also says when a limit on failed logins, an access schedule or switched-off remote access could keep this
+account out on the day you need it. The plugin lets you keep these settings, so decide while everything works.
 
 ## Somebody cannot sign in
 

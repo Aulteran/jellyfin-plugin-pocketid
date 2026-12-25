@@ -26,6 +26,9 @@ internal sealed class FakeJellyfin : IJellyfinServer
     /// <summary>Gets or sets the answer of the remote access and schedule checks.</summary>
     public SignInRefusal? Refusal { get; set; }
 
+    /// <summary>Gets or sets what else can keep every user from signing in.</summary>
+    public SignInLimits Limits { get; set; } = new(null, true, false, true);
+
     /// <summary>Gets or sets whether Jellyfin itself refuses to start sessions.</summary>
     public bool TooManySessions { get; set; }
 
@@ -56,6 +59,8 @@ internal sealed class FakeJellyfin : IJellyfinServer
             }
         }
     }
+
+    public SignInLimits? GetSignInLimits(Guid id) => Find(id) is null ? null : Limits;
 
     public JellyfinUser Add(string name, bool admin = false, bool disabled = false, bool password = true)
     {

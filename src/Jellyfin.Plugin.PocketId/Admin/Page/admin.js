@@ -4,6 +4,10 @@
 const warningTexts = {
     administratorWithoutAccess: (w, name) => `${name} has lost access in Pocket ID but is a Jellyfin administrator, so the account was not disabled. If passwords are allowed, it can still sign in with one. Take away the administrator rights or disable the account in Jellyfin if this is right.`,
     recoveryAdministratorUnusable: (w, name) => `The recovery administrator ${name} cannot sign in with a password any more. Repair the account or choose another one now. Otherwise nobody can sign in if Pocket ID stops working.`,
+    recoveryAdministratorLockout: (w, name) => `Jellyfin disables the recovery administrator ${name} after ${w.detail} wrong passwords. Anybody who can open the login page and knows or guesses the name can do that, and then nobody may be able to sign in if Pocket ID stops working. Better: a long random password, and under Dashboard, Users, set the failed login tries of this account to -1.`,
+    recoveryAdministratorNoRemoteAccess: (w, name) => `The recovery administrator ${name} may not connect from outside your home network. If you are away when Pocket ID stops working, you cannot sign in. If you want to be able to, allow remote connections for this account under Dashboard, Users.`,
+    recoveryAdministratorSchedule: (w, name) => `The recovery administrator ${name} has an access schedule and can sign in only at some hours. At all others nobody may be able to sign in if Pocket ID stops working. If this is not on purpose, delete the schedule under Dashboard, Users.`,
+    recoveryAdministratorClosedNow: (w, name) => `The recovery administrator ${name} cannot sign in at this hour, because of the access schedule of the account. If Pocket ID stopped working now, nobody might be able to sign in. Delete the schedule under Dashboard, Users.`,
     passwordSettingPending: (w, name) => `The passwords setting has not reached ${name} yet. The plugin tries again. If this stays, look at Jellyfin's log.`,
     passwordRefusedOutsideSetting: (w, name) => `${name} cannot use a password, although the setting allows it. Save the passwords setting again to correct this.`,
     setupAccountLeftOver: (w, name) => `The account ${name} was left behind when creating an account was interrupted. It is disabled and not needed. You can delete it under Dashboard, Users.`,
@@ -243,13 +247,14 @@ export default function (view) {
         showPasswords();
     }
 
+    function warningText(w) {
+        const text = warningTexts[w.kind]?.(w, w.userId ? nameOf(w.userId) : w.username) ?? `Unknown warning: ${w.kind}`;
+        return w.since ? `${text} Since ${when(w.since)}.` : text;
+    }
+
     function showWarnings() {
         const list = find('pidWarnings');
-        list.replaceChildren(...data.warnings.map(w => {
-            const name = w.userId ? nameOf(w.userId) : w.username;
-            const text = warningTexts[w.kind]?.(w, name) ?? `Unknown warning: ${w.kind}`;
-            return element('li', w.since ? `${text} Since ${when(w.since)}.` : text, 'pid-box pid-warning');
-        }));
+        list.replaceChildren(...data.warnings.map(w => element('li', warningText(w), 'pid-box pid-warning')));
         if (data.waiting.length) {
             list.append(element('li', `Waiting for your decision: ${data.waiting.length}. See "People waiting for you".`, 'pid-box pid-warning'));
         }
@@ -670,14 +675,15 @@ export default function (view) {
         event.preventDefault();
         run(event.submitter ?? find('pidPasswords').querySelector('[type=submit]'), async () => {
             const [mode, selected] = [chosenMode(), chosenPeople()];
-            // Who is linked may have changed since the page was opened.
-            data.users = await call('GET', 'users');
+            // Who is linked, or what keeps the recovery administrator out, may have changed since the page was opened.
+            [data.users, data.warnings] = await Promise.all([call('GET', 'users'), call('GET', 'warnings')]);
             const losers = findLosers();
             if (mode !== 'Allow' && !await ask(mode === 'RefuseEveryone' ? 'Refuse everybody\'s password?' : 'Refuse these passwords?', [
                 ...losers.length
                     ? [element('p', 'These accounts are not linked and will not be able to sign in at all:'), listOf(losers)]
                     : [element('p', 'Everybody concerned is linked and can sign in with Pocket ID.')],
                 element('p', `The recovery administrator ${data.settings.recoveryAdminId ? nameOf(data.settings.recoveryAdminId) : ''} can still use a password. Make sure that you know it.`),
+                ...data.warnings.filter(w => w.kind.startsWith('recoveryAdministrator')).map(w => element('p', warningText(w), 'pid-box pid-warning')),
                 element('p', 'Nobody is signed out by this.')
             ], 'Refuse passwords')) {
                 return null;

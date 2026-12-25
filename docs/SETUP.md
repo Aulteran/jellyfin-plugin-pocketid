@@ -31,7 +31,9 @@ This is your way in when Pocket ID does not work. Use an account that nobody use
 1. In Jellyfin, open Dashboard, **Users**, and add a user, for example `recovery`.
 2. Give it a **long random password**, and keep that where you can find it without Jellyfin and Pocket ID.
 3. On the user's page, turn on **Allow this user to manage the server** and save. Leave **Failed login tries
-   before user is locked out** at -1. With a limit, anybody who knows the name could lock this account.
+   before user is locked out** at -1. With a limit, anybody who knows the name could lock this account. Also leave
+   **Allow remote connections to this server** on, unless you only need this account at home, and add no access
+   schedule. The plugin's page warns you if one of these could keep you out.
 4. Sign in with it once, to see that it works.
 
 It must never be linked to Pocket ID. The plugin refuses that.

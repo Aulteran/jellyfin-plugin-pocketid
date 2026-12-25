@@ -275,6 +275,52 @@ public class PasswordTests(ITestOutputHelper output) : PasswordTest(output), IAs
     }
 
     [Fact]
+    public async Task What_can_shut_the_recovery_administrator_out_is_warned_about()
+    {
+        // One session for everything: at closed hours there is no new one.
+        var token = await AdminTokenAsync();
+        var id = Lab.JellyfinUser("recovery").Id;
+        var before = (await GetUserAsync(id))["Policy"]!.DeepClone();
+        Assert.Empty(await WarningsAsync());
+        try
+        {
+            await SetAsync("LoginAttemptsBeforeLockout", 5);
+            await SetAsync("EnableRemoteAccess", false);
+            // Jellyfin compares with local time. This hour is always far from now.
+            var hour = DateTime.Now.Hour < 12 ? 20 : 4;
+            await SetAsync("AccessSchedules", Schedule(hour, hour + 1));
+            Assert.Equal(["recoveryAdministratorLockout 5", "recoveryAdministratorNoRemoteAccess ", "recoveryAdministratorClosedNow "], await WarningsAsync());
+            await SetAsync("AccessSchedules", Schedule(0, 24));
+            Assert.Contains("recoveryAdministratorSchedule ", await WarningsAsync());
+
+            // It is not refused.
+            await SetModeAsync("RefuseEveryone");
+            await SetModeAsync("Allow");
+        }
+        finally
+        {
+            await Lab.JellyfinAsync(HttpMethod.Post, $"/Users/{id}/Policy", before, token);
+        }
+
+        Assert.Empty(await WarningsAsync());
+        Evidence("recovery administrator with a limit of 5, no remote access and closed hours: three warnings, passwords can still be refused; none after it was undone");
+
+        async Task SetAsync(string name, JsonNode value)
+        {
+            var policy = (await Lab.JellyfinAsync(HttpMethod.Get, "/Users/" + id, null, token))!["Policy"]!.DeepClone();
+            policy[name] = value;
+            await Lab.JellyfinAsync(HttpMethod.Post, $"/Users/{id}/Policy", policy, token);
+        }
+
+        async Task<List<string>> WarningsAsync() => [.. (await Lab.JellyfinAsync(HttpMethod.Get, "/PocketId/admin/warnings", null, token))!.AsArray()
+            .Where(w => Text(w!["kind"]).StartsWith("recovery", StringComparison.Ordinal))
+            .Select(w => $"{Text(w!["kind"])} {w["detail"]?.GetValue<string>()}")];
+
+        static JsonArray Schedule(int start, int end) =>
+            [new JsonObject { ["DayOfWeek"] = "Everyday", ["StartHour"] = start, ["EndHour"] = end }];
+    }
+
+    [Fact]
     public async Task Refused_passwords_lock_nobody_out_and_allowed_ones_still_do()
     {
         var token = await AdminTokenAsync();

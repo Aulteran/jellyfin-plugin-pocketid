@@ -28,6 +28,13 @@ public sealed record NewSession(string ServerId, string AccessToken)
     public override string ToString() => nameof(NewSession);
 }
 
+/// <summary>What Jellyfin checks at each sign-in besides the password. Each can shut an account out that is otherwise in order.</summary>
+/// <param name="WrongPasswords">After how many wrong passwords Jellyfin disables the account, or null for never.</param>
+/// <param name="HasRemoteAccess">Whether the user may connect from outside the local network.</param>
+/// <param name="HasSchedule">Whether there are hours at which the user may not sign in.</param>
+/// <param name="IsOpenNow">Whether the hour is right now.</param>
+public sealed record SignInLimits(int? WrongPasswords, bool HasRemoteAccess, bool HasSchedule, bool IsOpenNow);
+
 /// <summary>Why Jellyfin does not let a user in.</summary>
 public enum SignInRefusal
 {
@@ -112,6 +119,11 @@ public interface IJellyfinServer
     /// <param name="address">The client's address.</param>
     /// <returns>Why the user may not sign in, or null.</returns>
     SignInRefusal? CheckSignIn(Guid id, IPAddress address);
+
+    /// <summary>Gets what else can keep a user from signing in.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <returns>The limits, or null if there is no such user.</returns>
+    SignInLimits? GetSignInLimits(Guid id);
 
     /// <summary>Starts a session.</summary>
     /// <param name="id">The user ID.</param>

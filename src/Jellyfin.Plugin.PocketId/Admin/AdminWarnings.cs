@@ -32,6 +32,11 @@ public sealed class AdminWarnings(StateStore store, AccountService accounts, IJe
             warnings.Add(new WarningEntry { Kind = "recoveryAdministratorUnusable", UserId = id });
         }
 
+        if (state.Settings?.RecoveryAdminId is { } recovery && server.GetSignInLimits(recovery) is { } limits)
+        {
+            warnings.AddRange(FindRecoveryLimits(limits).Select(l => new WarningEntry { Kind = l.Kind, UserId = recovery, Detail = l.Detail }));
+        }
+
         warnings.AddRange(accounts.FindPasswordsPending().Select(u => new WarningEntry { Kind = "passwordSettingPending", UserId = u }));
         warnings.AddRange(accounts.FindPasswordsRefusedElsewhere().Select(u => new WarningEntry { Kind = "passwordRefusedOutsideSetting", UserId = u }));
         warnings.AddRange(accounts.FindLeftOverSetups().Select(u => new WarningEntry { Kind = "setupAccountLeftOver", UserId = u }));
@@ -59,6 +64,25 @@ public sealed class AdminWarnings(StateStore store, AccountService accounts, IJe
         string.Concat(name.Where(char.IsLetterOrDigit)),
         string.Concat(friendlyName.Where(char.IsLetterOrDigit)),
         StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>They may be on purpose, so nothing is refused because of them. But they matter on the day when nobody else can sign in.</summary>
+    private static IEnumerable<(string Kind, string? Detail)> FindRecoveryLimits(SignInLimits limits)
+    {
+        if (limits.WrongPasswords is { } count)
+        {
+            yield return ("recoveryAdministratorLockout", count.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (!limits.HasRemoteAccess)
+        {
+            yield return ("recoveryAdministratorNoRemoteAccess", null);
+        }
+
+        if (limits.HasSchedule)
+        {
+            yield return (limits.IsOpenNow ? "recoveryAdministratorSchedule" : "recoveryAdministratorClosedNow", null);
+        }
+    }
 
     private IEnumerable<WarningEntry> FindInSetup(PocketIdState state, PocketIdSettings settings)
     {
