@@ -95,8 +95,8 @@ public interface IJellyfinServer
     /// <summary>Enables or disables an account and changes nothing else.</summary>
     /// <param name="id">The user ID.</param>
     /// <param name="disabled">Whether to disable it.</param>
-    /// <returns>A task.</returns>
-    Task SetDisabledAsync(Guid id, bool disabled);
+    /// <returns>What <see cref="GetDisabledVersion"/> was right after the change, or null if it was so already.</returns>
+    Task<uint?> SetDisabledAsync(Guid id, bool disabled);
 
     /// <summary>
     /// Gets a number that Jellyfin counts up whenever the "disabled" setting is written: by the plugin only when it
@@ -145,11 +145,12 @@ public interface IJellyfinServer
     /// <returns>The path, or null if the user has no picture.</returns>
     string? GetPicture(Guid userId);
 
-    /// <summary>Makes a file the user's picture. The file of the old one stays.</summary>
+    /// <summary>Makes a file the user's picture, unless somebody has changed it meanwhile. The file of the old one stays.</summary>
     /// <param name="userId">The user ID.</param>
+    /// <param name="old">The path of the picture that is replaced, or null if there is none.</param>
     /// <param name="path">The path of the file.</param>
     /// <returns>A task.</returns>
-    Task SetPictureAsync(Guid userId, string path);
+    Task SetPictureAsync(Guid userId, string? old, string path);
 
     /// <summary>Gets the version of the running server.</summary>
     /// <returns>The version.</returns>

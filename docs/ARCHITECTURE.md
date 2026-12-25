@@ -143,6 +143,26 @@ After a failure the account is disabled, and the next sign-in continues with it.
 An unfinished account that is not needed any more stays, disabled, for an administrator to delete:
 the plugin never deletes users.
 
+### Changing a Jellyfin user
+
+`IUserManager.UpdateUserAsync` and `UpdatePolicyAsync` save everything about a user, so they undo what somebody else changed since
+the user was read. `JellyfinServer` therefore changes users through Jellyfin's own database context, and only what it means to change:
+
+- **Disabling, the password provider and closing a new account** go through `ChangeAsync`. The database context saves only the columns that differ. If
+  the same row changed in between, Jellyfin's row version shows it, and the change is made again to the newer data. The row version
+  goes up as with any change in Jellyfin, so somebody who saves an older copy at that moment gets an error instead of undoing it.
+- **The picture** is replaced only while it is still the one that was looked at.
+- **Before a session starts**, the time of the last activity is written alone. Otherwise Jellyfin saves the whole user for it.
+
+`SetDisabledAsync` returns the row version of its own change, or nothing if the account was disabled already. So the plugin never takes
+an administrator's decision for its own, however close the two are.
+
+What is left is Jellyfin's own: it saves the whole user for the first request after a pause of one minute, and for "Forgot password". That can
+undo any change made in the same moment, by whomever. So after disabling an account, refusing a password or setting a picture the plugin looks again.
+
+Jellyfin keeps no copy of users in memory, so there is nothing to refresh. `UpdateUserAsync` raises no event either. Check both, and the
+tables, for every new Jellyfin version.
+
 ### Taking access away and giving it back
 
 `AccountService.Access.cs` does this. `Access` on the link says what Pocket ID last said:
@@ -310,7 +330,7 @@ the plugin's data was lost.
   the answer says which, so these are copied too. If the initials change, that is another picture: somebody who deleted theirs gets it.
 - Pocket ID sends no `ETag` or date, so the picture is downloaded at every sign-in and its hash compared. That is a few
   kilobytes. `?skipCache=1` keeps a proxy from answering with a picture that is up to 15 minutes old.
-- The picture is set with one `UpdateUserAsync`, then looked at again after two seconds, and up to four times: Jellyfin saves the time of a person's
+- The picture is set in one step, then looked at again after two seconds, and up to four times: Jellyfin saves the time of a person's
   first request together with the whole user as it was when the request began, which can undo the change. The old file is deleted only after that.
 - Unlinking leaves the picture and forgets the hash. So does deleting the plugin. When an administrator deletes an account, Jellyfin
   leaves the files of its pictures, and so does the plugin.

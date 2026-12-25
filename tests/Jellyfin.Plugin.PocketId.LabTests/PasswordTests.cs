@@ -67,6 +67,48 @@ public class PasswordTests(ITestOutputHelper output) : PasswordTest(output), IAs
     }
 
     [Fact]
+    public async Task What_an_administrator_changes_at_the_same_moment_is_kept()
+    {
+        var token = await AdminTokenAsync();
+        var user = await CreateUserAsync();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var saves = 0;
+        var plugin = Task.Run(async () =>
+        {
+            for (; !stop.IsCancellationRequested; saves += 2)
+            {
+                await SetModeAsync("RefuseSelected", user.Id);
+                await SetModeAsync("Allow");
+            }
+        });
+
+        var (changes, retries, lost) = (0, 0, 0);
+        var expected = false;
+        while (!plugin.IsCompleted)
+        {
+            var policy = (await Lab.JellyfinAsync(HttpMethod.Get, $"/Users/{user.Id}", null, token))!["Policy"]!.DeepClone();
+            lost += (bool)policy["IsDisabled"]! == expected && (bool)policy["EnableContentDownloading"]! != expected ? 0 : 1;
+            expected = !expected;
+            policy["IsDisabled"] = expected;
+            policy["EnableContentDownloading"] = !expected;
+
+            // Jellyfin refuses to save a user who changed since it read them, and the administrator tries again.
+            while (await StatusAsync(HttpMethod.Post, $"/Users/{user.Id}/Policy", policy, token) != HttpStatusCode.OK)
+            {
+                Assert.True(++retries < 1000, "The administrator cannot save the user.");
+            }
+
+            changes++;
+        }
+
+        await plugin;
+        Assert.True(changes > 10 && saves > 10, $"Only {changes} changes and {saves} saves.");
+        Assert.Equal(0, lost);
+        await DeleteJellyfinUserAsync(token, user.Id);
+        Evidence($"{changes} changes of an administrator ({retries} tried again) while the plugin saved the same user {saves} times: none lost");
+    }
+
+    [Fact]
     public async Task Every_mode_refuses_the_right_people_everywhere_and_is_undone_exactly()
     {
         var token = await AdminTokenAsync();

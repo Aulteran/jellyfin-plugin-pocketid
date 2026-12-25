@@ -56,17 +56,14 @@ public sealed class JellyfinServer(
     public IReadOnlyList<JellyfinUser> GetUsers() => [.. users.GetUsers().Select(u => Describe(u)!)];
 
     /// <inheritdoc />
-    public Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword)
+    public Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword) => ChangeAsync(id, user =>
     {
-        var user = Require(id);
         user.AuthenticationProviderId = providerId;
         if (needsPassword && string.IsNullOrEmpty(user.Password))
         {
             user.Password = crypto.CreatePasswordHash(Secrets.New()).ToString();
         }
-
-        return users.UpdateUserAsync(user);
-    }
+    });
 
     /// <inheritdoc />
     public async Task<Guid> CreateAsync(string name)
@@ -93,28 +90,25 @@ public sealed class JellyfinServer(
     }
 
     /// <inheritdoc />
-    public Task SecureNewAccountAsync(Guid id)
-    {
-        var user = Require(id);
-        Secure(user);
-        return users.UpdateUserAsync(user);
-    }
+    public Task SecureNewAccountAsync(Guid id) => ChangeAsync(id, Secure);
 
     /// <inheritdoc />
     public Task RenameAsync(JellyfinUser user, string name) => users.RenameUser(user.Id, user.Name, name);
 
     /// <inheritdoc />
-    public Task SetDisabledAsync(Guid id, bool disabled)
+    public async Task<uint?> SetDisabledAsync(Guid id, bool disabled)
     {
-        // Not UpdatePolicyAsync, which would write every other setting of the user too.
-        var user = Require(id);
-        user.SetPermission(PermissionKind.IsDisabled, disabled);
-        return users.UpdateUserAsync(user);
+        var isChange = false;
+        var user = await ChangeAsync(id, u =>
+        {
+            isChange = u.HasPermission(PermissionKind.IsDisabled) != disabled;
+            u.SetPermission(PermissionKind.IsDisabled, disabled);
+        }).ConfigureAwait(false);
+        return isChange ? DisabledVersionOf(user) : null;
     }
 
     /// <inheritdoc />
-    public uint GetDisabledVersion(Guid id) =>
-        Require(id).Permissions.FirstOrDefault(p => p.Kind == PermissionKind.IsDisabled)?.RowVersion ?? 0;
+    public uint GetDisabledVersion(Guid id) => DisabledVersionOf(Require(id));
 
     /// <inheritdoc />
     public SignInRefusal? CheckSignIn(Guid id, IPAddress address)
@@ -136,6 +130,15 @@ public sealed class JellyfinServer(
     /// <inheritdoc />
     public async Task<NewSession> StartSessionAsync(Guid id, ClientDevice device)
     {
+        // Otherwise AuthenticateDirect does it, by saving everything about the user as it was a moment before. For a sign-in
+        // with a password, Jellyfin notes the time in this way too.
+        var context = await database.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var now = DateTime.UtcNow;
+            await context.Users.Where(u => u.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.LastActivityDate, now)).ConfigureAwait(false);
+        }
+
         try
         {
             // Only the ID: with a name, Jellyfin would fall back to it if the ID were gone.
@@ -173,12 +176,24 @@ public sealed class JellyfinServer(
     public string? GetPicture(Guid userId) => users.GetUserById(userId)?.ProfileImage?.Path;
 
     /// <inheritdoc />
-    public Task SetPictureAsync(Guid userId, string path)
+    public async Task SetPictureAsync(Guid userId, string? old, string path)
     {
-        // As ImageController.PostUserImage in Jellyfin 12.0, but without a moment in which there is no picture.
-        var user = Require(userId);
-        user.ProfileImage = new ImageInfo(path);
-        return users.UpdateUserAsync(user);
+        var context = await database.CreateDbContextAsync().ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            if (old is not null)
+            {
+                var now = DateTime.UtcNow;
+                await context.ImageInfos.Where(i => i.UserId == userId && i.Path == old)
+                    .ExecuteUpdateAsync(i => i.SetProperty(x => x.Path, path).SetProperty(x => x.LastModified, now)).ConfigureAwait(false);
+            }
+            else if (!await context.ImageInfos.AnyAsync(i => i.UserId == userId).ConfigureAwait(false))
+            {
+                // A user has one row at most, so the database refuses this one if somebody was faster.
+                context.Entry(context.ImageInfos.Add(new ImageInfo(path)).Entity).Property(i => i.UserId).CurrentValue = userId;
+                await context.SaveChangesAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -211,6 +226,39 @@ public sealed class JellyfinServer(
         !string.IsNullOrEmpty(user.Password),
         user.AuthenticationProviderId);
 
+    private static uint DisabledVersionOf(User user) =>
+        user.Permissions.FirstOrDefault(p => p.Kind == PermissionKind.IsDisabled)?.RowVersion ?? 0;
+
+    /// <summary>
+    /// Changes a user and saves only what is different then. <c>IUserManager.UpdateUserAsync</c> and <c>UpdatePolicyAsync</c>
+    /// save everything, so they undo what an administrator changed since the user was read. If somebody saves the same
+    /// thing between reading and saving here, Jellyfin's row versions show it, and the change is made to the newer data.
+    /// </summary>
+    private async Task<User> ChangeAsync(Guid id, Action<User> change)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var context = await database.CreateDbContextAsync().ConfigureAwait(false);
+            await using (context.ConfigureAwait(false))
+            {
+                var user = await context.Users.AsTracking().Include(u => u.Permissions).FirstOrDefaultAsync(u => u.Id == id)
+                    .ConfigureAwait(false) ?? throw NoUser();
+                change(user);
+                try
+                {
+                    await context.SaveChangesAsync().ConfigureAwait(false);
+                    return user;
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < 5)
+                {
+                    // Again, with what is there now.
+                }
+            }
+        }
+    }
+
+    private static InvalidOperationException NoUser() => new("The Jellyfin user no longer exists.");
+
     private void Secure(User user)
     {
         user.SetPermission(PermissionKind.IsDisabled, true);
@@ -220,7 +268,7 @@ public sealed class JellyfinServer(
     }
 
     private User Require(Guid id) =>
-        users.GetUserById(id) ?? throw new InvalidOperationException("The Jellyfin user no longer exists.");
+        users.GetUserById(id) ?? throw NoUser();
 
     private Device? FindSession(Guid userId, string tokenHash) =>
         devices.GetDevices(new DeviceQuery { UserId = userId }).Items

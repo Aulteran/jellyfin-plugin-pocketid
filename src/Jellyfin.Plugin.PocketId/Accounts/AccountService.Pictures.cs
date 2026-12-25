@@ -53,7 +53,7 @@ public sealed partial class AccountService
         }
 
         await files.WriteAsync(path, picture.Content).ConfigureAwait(false);
-        await server.SetPictureAsync(userId, path).ConfigureAwait(false);
+        await server.SetPictureAsync(userId, current, path).ConfigureAwait(false);
         return false;
     });
 }

@@ -312,6 +312,7 @@ public sealed partial class AccountService
     {
         var id = link.UserId;
         var disabledByPlugin = link.DisabledByPlugin;
+        uint? version = null;
         await server.EndAllSessionsAsync(id).ConfigureAwait(false);
         if (server.Find(id) is { IsAdministrator: false })
         {
@@ -324,8 +325,9 @@ public sealed partial class AccountService
                     throw new InvalidOperationException("The Jellyfin account did not stay disabled.");
                 }
 
-                await server.SetDisabledAsync(id, true).ConfigureAwait(false);
-                disabledByPlugin = true;
+                // Without a version, somebody else disabled it a moment earlier, and it is theirs.
+                version = await server.SetDisabledAsync(id, true).ConfigureAwait(false);
+                disabledByPlugin = version is not null;
                 await server.EndAllSessionsAsync(id).ConfigureAwait(false);
             }
 
@@ -340,7 +342,8 @@ public sealed partial class AccountService
         {
             Closing = false,
             DisabledByPlugin = disabledByPlugin,
-            DisabledVersion = disabledByPlugin ? server.GetDisabledVersion(id) : null,
+            // Not read again if it is known: a change since then is somebody else's.
+            DisabledVersion = disabledByPlugin ? version ?? server.GetDisabledVersion(id) : null,
         }));
     }
 

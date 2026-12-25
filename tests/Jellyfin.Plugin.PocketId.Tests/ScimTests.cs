@@ -747,6 +747,41 @@ public sealed class ScimTests : HostTest
     }
 
     [Theory]
+    [InlineData("just before")]
+    [InlineData("just after")]
+    public async Task An_account_that_an_administrator_disables_in_the_same_moment_stays_disabled(string moment)
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        var id = User("alice").Id;
+        Host.Jellyfin.Before = step =>
+        {
+            if (moment == "just before" && step == "SetDisabledAsync")
+            {
+                Host.Jellyfin.Before = null;
+                Host.Jellyfin.Change(id, u => u with { IsDisabled = true });
+            }
+        };
+        Host.Jellyfin.After = step =>
+        {
+            if (moment == "just after" && step == "SetDisabledAsync")
+            {
+                Host.Jellyfin.After = null;
+                Host.Jellyfin.Change(id, u => u with { IsDisabled = false });
+                Host.Jellyfin.Change(id, u => u with { IsDisabled = true });
+            }
+        };
+        pocketId.Add(Alice with { Disabled = true });
+        await pocketId.SyncAsync();
+        Assert.True(User("alice").IsDisabled);
+
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        Assert.True(User("alice").IsDisabled);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Someone_enabled_again_after_a_cut_off_change_gets_in_again(bool restart)

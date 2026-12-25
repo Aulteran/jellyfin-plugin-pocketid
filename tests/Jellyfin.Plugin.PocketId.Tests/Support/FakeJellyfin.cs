@@ -129,8 +129,13 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     public string? GetPicture(Guid userId) => _pictures.GetValueOrDefault(userId);
 
-    public Task SetPictureAsync(Guid userId, string path) =>
-        ChangeAsync(nameof(SetPictureAsync), () => _pictures[userId] = path);
+    public Task SetPictureAsync(Guid userId, string? old, string path) => ChangeAsync(nameof(SetPictureAsync), () =>
+    {
+        if (GetPicture(userId) == old)
+        {
+            _pictures[userId] = path;
+        }
+    });
 
     /// <summary>Uploads a picture as a person does in Jellyfin. The file of the old one stays.</summary>
     public string UploadPicture(Guid userId, byte[] content)
@@ -214,14 +219,19 @@ internal sealed class FakeJellyfin : IJellyfinServer
         Change(user.Id, u => u with { Name = name });
     });
 
-    public Task SetDisabledAsync(Guid id, bool disabled) =>
-        ChangeAsync(nameof(SetDisabledAsync), () =>
+    public async Task<uint?> SetDisabledAsync(Guid id, bool disabled)
+    {
+        uint? version = null;
+        await ChangeAsync(nameof(SetDisabledAsync), () =>
         {
             if (Find(id)!.IsDisabled != disabled)
             {
                 Change(id, u => u with { IsDisabled = disabled });
+                version = GetDisabledVersion(id);
             }
         });
+        return version;
+    }
 
     public SignInRefusal? CheckSignIn(Guid id, IPAddress address) =>
         Find(id) is null or { IsDisabled: true } ? SignInRefusal.AccountDisabled : Refusal;

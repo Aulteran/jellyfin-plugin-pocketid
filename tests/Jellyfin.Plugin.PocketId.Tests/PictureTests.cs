@@ -110,6 +110,25 @@ public sealed class PictureTests : HostTest
         Assert.Equal(2, Host.Store.Current.Pictures.Length);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_picture_that_somebody_sets_in_the_same_moment_stays(bool hadOurs)
+    {
+        if (hadOurs)
+        {
+            await ApplyAsync(Png(1));
+        }
+
+        string? own = null;
+        Host.Jellyfin.Before = step => own ??= step == nameof(FakeJellyfin.SetPictureAsync)
+            ? Host.Jellyfin.UploadPicture(UserId, Png(9)) : null;
+        await SignInAsync(Png(2));
+        await WaitAsync(() => own is not null && Host.Clock.Waits.Contains(TimeSpan.FromSeconds(2)));
+        Assert.Equal(own, Current);
+        Assert.Equal(Png(9), await File.ReadAllBytesAsync(own!));
+    }
+
     [Fact]
     public async Task A_change_that_Jellyfin_loses_is_made_again()
     {

@@ -103,11 +103,14 @@ public class PictureTests(ITestOutputHelper output) : SignInTest(output)
         Evidence("ID token picture: <issuer>/api/users/<sub>/profile-picture.png, the same with and without an own picture; image/png, no-store with skipCache");
     }
 
+    // The pictures of everybody who signed in in earlier tests come first, and each takes two seconds.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(120);
+
     private static async Task WaitAsync(Func<bool> done)
     {
         for (var watch = Stopwatch.StartNew(); !done(); await Task.Delay(100))
         {
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), "It did not happen within 20 seconds.");
+            Assert.True(watch.Elapsed < Patience, "It did not happen.");
         }
     }
 
@@ -133,7 +136,7 @@ public class PictureTests(ITestOutputHelper output) : SignInTest(output)
                 return tag;
             }
 
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), "There is no new picture after 20 seconds.");
+            Assert.True(watch.Elapsed < Patience, "There is still no new picture.");
         }
     }
 
