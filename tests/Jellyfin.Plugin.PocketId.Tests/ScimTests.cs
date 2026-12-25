@@ -766,6 +766,54 @@ public sealed class ScimTests : HostTest
         AssertOpen(User("alice").Id);
     }
 
+    [Theory]
+    [InlineData("EndAllSessionsAsync")]
+    [InlineData("SetDisabledAsync")]
+    public async Task Whoever_disables_an_account_that_could_not_be_closed_owns_that_decision(string step)
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        var id = User("alice").Id;
+        Host.Jellyfin.Before = at =>
+        {
+            if (at == step)
+            {
+                throw new IOException("failure");
+            }
+        };
+        pocketId.Add(Alice with { Disabled = true });
+        Assert.Equal(["PUT Users/id-alice 500"], await pocketId.SyncAsync());
+        Host.Jellyfin.Before = null;
+        Assert.False(User("alice").IsDisabled);
+        await DisableByHandAsync(id, true);
+        await SyncAsync(pocketId);
+        Assert.True(Host.Store.Current.LinkOf(id) is { Access: AccessState.Disabled, DisabledByPlugin: false, Closing: false });
+        pocketId.Add(Alice);
+        await SyncAsync(pocketId);
+        Assert.True(User("alice").IsDisabled);
+    }
+
+    [Fact]
+    public async Task An_administrator_who_stops_being_one_before_closing_is_finished_is_closed_like_everyone()
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        var id = User("alice").Id;
+        Host.Jellyfin.Change(id, u => u with { IsAdministrator = true });
+        Host.Jellyfin.Before = _ => throw new IOException("failure");
+        pocketId.Add(Alice with { Disabled = true });
+        await pocketId.SyncAsync();
+        Host.Jellyfin.Before = null;
+        Host.Jellyfin.Change(id, u => u with { IsAdministrator = false });
+        await SyncAsync(pocketId);
+        AssertClosed(id, AccessState.Disabled);
+        pocketId.Add(Alice);
+        await SyncAsync(pocketId);
+        AssertOpen(id);
+    }
+
     [Fact]
     public async Task The_recovery_administrator_is_never_touched()
     {

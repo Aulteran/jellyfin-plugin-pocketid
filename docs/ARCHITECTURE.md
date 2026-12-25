@@ -159,7 +159,7 @@ warning for the admin page. They can still sign in with a password.
 | What happens | Result when access is back |
 |---|---|
 | The plugin disabled the account | Enabled |
-| It was disabled by hand before | Stays disabled |
+| It was disabled by hand before, or after the plugin had failed to disable it | Stays disabled |
 | The plugin disabled it, someone enabled it and disabled it again | Stays disabled |
 | The plugin disabled it, someone changed other settings of the user | Enabled |
 | Someone enabled it while the person had no access | The next sync disables it, and then it is the plugin's again |
@@ -171,6 +171,10 @@ setting is left as a trace: `DisabledVersion` remembers it. One change since the
 "enabled and disabled". Two or more can, so then the account counts as disabled by hand and stays
 disabled, and the log says so. An administrator who only saved other settings twice in that time has
 to enable the account by hand.
+
+One case cannot be told apart. If Jellyfin stops in the middle of closing an account and someone disables that
+account by hand while the plugin is not running, it looks like the plugin's own work, and the account
+is enabled when access is back.
 
 An answer from Pocket ID that is older than the loss of access (`AskedAt`) does not give it back.
 

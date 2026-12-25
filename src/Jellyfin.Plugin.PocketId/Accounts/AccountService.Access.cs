@@ -125,6 +125,13 @@ public sealed partial class AccountService
         {
             foreach (var link in store.Current.Links)
             {
+                if (link is { Closing: true, DisabledByPlugin: true } && server.Find(link.UserId) is { IsDisabled: true })
+                {
+                    // Closing failed, and now somebody has saved a user. If the account is disabled, they most likely
+                    // did it. Only here: after a restart it is more likely the plugin's own work.
+                    store.Update(s => s.WithLink(link with { DisabledByPlugin = false }));
+                }
+
                 Observe(link);
             }
 
@@ -304,6 +311,7 @@ public sealed partial class AccountService
     private async Task FinishClosingAsync(AccountLink link, Func<PocketIdState, PocketIdState> also)
     {
         var id = link.UserId;
+        var disabledByPlugin = link.DisabledByPlugin;
         await server.EndAllSessionsAsync(id).ConfigureAwait(false);
         if (server.Find(id) is { IsAdministrator: false })
         {
@@ -317,6 +325,7 @@ public sealed partial class AccountService
                 }
 
                 await server.SetDisabledAsync(id, true).ConfigureAwait(false);
+                disabledByPlugin = true;
                 await server.EndAllSessionsAsync(id).ConfigureAwait(false);
             }
 
@@ -330,7 +339,8 @@ public sealed partial class AccountService
         store.Update(s => (also(s) with { Sessions = s.Sessions.RemoveAll(x => x.UserId == id) }).WithLink(link with
         {
             Closing = false,
-            DisabledVersion = link.DisabledByPlugin ? server.GetDisabledVersion(id) : null,
+            DisabledByPlugin = disabledByPlugin,
+            DisabledVersion = disabledByPlugin ? server.GetDisabledVersion(id) : null,
         }));
     }
 
