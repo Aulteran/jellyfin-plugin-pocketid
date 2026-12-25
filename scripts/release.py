@@ -68,7 +68,8 @@ def repository(archive, url, previous=None):
         "targetAbi": meta["targetAbi"],
         "sourceUrl": url,
         "checksum": package.md5(archive),
-        "timestamp": f"{date.isoformat()}T00:00:00Z",
+        # Noon, because Jellyfin shows it in local time, and midnight would be the day before in America.
+        "timestamp": f"{date.isoformat()}T12:00:00Z",
     }
     older = []
     if previous is not None:

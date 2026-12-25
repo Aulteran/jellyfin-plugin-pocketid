@@ -16,7 +16,6 @@ public class PictureTests(ITestOutputHelper output) : SignInTest(output)
     // PNG files of 8 by 8 pixels in one colour.
     private const string Red = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mM4ISeHFTEMLQkAkL9BAc9woTwAAAAASUVORK5CYII=";
     private const string Blue = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mOQkzuBFTEMLQkAO79BAQ68oXkAAAAASUVORK5CYII=";
-    private const string Green = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mOQWyCHFTEMLQkAfgM3AcWMNBIAAAAASUVORK5CYII=";
 
     [Fact]
     public async Task A_picture_changed_in_Pocket_ID_appears_after_the_next_sign_in()
@@ -52,7 +51,7 @@ public class PictureTests(ITestOutputHelper output) : SignInTest(output)
         var (userId, token) = await SignInAsync(browser);
         var ours = await WaitForPictureAsync(userId, null);
 
-        await UploadAsync(userId, Green, token);
+        await UploadPictureAsync(userId, Green, token);
         var own = await PictureTagAsync(userId);
         Assert.NotEqual(ours, own);
         await SetPocketIdPictureAsync(person.Id, Red);
@@ -165,14 +164,6 @@ public class PictureTests(ITestOutputHelper output) : SignInTest(output)
         file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
         using var form = new MultipartFormDataContent { { file, "file", "picture.png" } };
         await Lab.PocketIdAsync(HttpMethod.Put, $"/admin/users/{personId}/profile-picture", form);
-    }
-
-    /// <summary>Uploads a picture as Jellyfin's own profile page does.</summary>
-    private async Task UploadAsync(string userId, string picture, string token)
-    {
-        using var body = new ByteArrayContent(Encoding.ASCII.GetBytes(picture));
-        body.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        await Lab.JellyfinAsync(HttpMethod.Post, $"/UserImage?userId={userId}", body, token);
     }
 
     /// <summary>Takes the plugin's place at the end of a sign-in, to read the ID token that Pocket ID gives it.</summary>

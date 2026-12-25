@@ -142,8 +142,8 @@ class LabCase(unittest.TestCase):
 
     def test_instances_share_no_port_and_no_data(self):
         labs = [Lab(self.lab.root, "12.0", number) for number in range(1, lab_module.MAX_INSTANCES + 1)]
-        ports = [port for lab in labs for port in (lab.jellyfin_port, lab.pocketid_port, lab.cluster_port)]
-        self.assertEqual(len(set(ports)), 3 * len(labs))
+        ports = [port for lab in labs for port in (lab.jellyfin_port, lab.pocketid_port, lab.cluster_port, lab.catalogue_port)]
+        self.assertEqual(len(set(ports)), 4 * len(labs))
         self.assertEqual(len({lab.data for lab in labs}), len(labs))
         for wrong in (0, -1, lab_module.MAX_INSTANCES + 1):
             with self.assertRaisesRegex(LabError, "instance must be"):
@@ -182,6 +182,37 @@ class LabCase(unittest.TestCase):
                 lab_module.run_parts({"bad": [sys.executable, "-c", "raise SystemExit(3)"], "good": good}, serial)
             self.assertTrue(done.exists())
         lab_module.run_parts({"good": good})
+
+    def test_two_versions_can_take_turns_on_the_same_data(self):
+        newer = Lab(self.lab.root, "12.4", data_version="12.0")
+        self.assertEqual(newer.jellyfin_data, self.lab.jellyfin_data)
+        self.assertNotEqual(newer.jellyfin, self.lab.jellyfin)
+        self.assertNotEqual(Lab(self.lab.root, "12.4").jellyfin_data, self.lab.jellyfin_data)
+
+    def test_the_log_may_hold_refused_requests_but_no_other_error(self):
+        log = self.lab.jellyfin_data / "log"
+        log.mkdir(parents=True)
+
+        def line(time, level, source):
+            return f"[2026-01-31 {time}.123 +01:00] [{level}] [7] {source}: Text\n   at Somewhere()\n"
+
+        early, refused = line("10:00:00", "FTL", "Main"), line("12:00:01", "ERR", "Jellyfin.Api.Middleware.ExceptionMiddleware")
+        file = log / "log_20260131.log"
+        file.write_text(early + refused, encoding="utf-8")
+        lab_module.check_log(self.lab, "2026-01-31 12:00:00")
+        for bad in (line("12:00:02", "ERR", "Some.Plugin"), line("12:00:02", "FTL", "Main")):
+            file.write_text(early + refused + bad, encoding="utf-8")
+            with self.assertRaisesRegex(LabError, "logged 1 errors"):
+                lab_module.check_log(self.lab, "2026-01-31 12:00:00")
+
+    def test_a_backup_that_is_not_ours_is_not_deleted(self):
+        backup = self.outside / "backup"
+        backup.mkdir()
+        with self.assertRaisesRegex(LabError, "did not create it"):
+            lab_module.remove_backup(self.lab, backup)
+        (backup / lab_module.MARKER).touch()
+        lab_module.remove_backup(self.lab, backup)
+        self.assertFalse(backup.exists())
 
 
 class PackageCase(unittest.TestCase):
@@ -323,7 +354,7 @@ class PackageCase(unittest.TestCase):
         self.assertEqual(entry["guid"], package.read_meta()["guid"])
         self.assertEqual(entry["versions"], [{
             "version": self.version, "changelog": "What is new.", "targetAbi": package.read_meta()["targetAbi"], "sourceUrl": url,
-            "checksum": hashlib.md5(archive.read_bytes()).hexdigest(), "timestamp": "2026-01-31T00:00:00Z"}])
+            "checksum": hashlib.md5(archive.read_bytes()).hexdigest(), "timestamp": "2026-01-31T12:00:00Z"}])
 
         older = {**entry["versions"][0], "version": "0.9.10.0"}
         [both] = release.repository(archive, url, [{**entry, "versions": [older]}])
@@ -336,6 +367,19 @@ class PackageCase(unittest.TestCase):
                 ("https://example.com/a", None, "end in .zip")):
             with self.subTest(message), self.assertRaisesRegex(package.PackageError, message):
                 release.repository(archive, wrong, previous)
+
+    def test_the_catalogue_of_the_lab_offers_the_older_and_then_the_current_package(self):
+        (self.folder / "lab").mkdir()
+        lab = Lab(self.folder / "lab", "12.0")
+        lab.prepare_data()
+        archive, files = self.release(), {}
+        older = lab_module.older_package(lab, archive)
+        for offered, expected, packed in ((older, "0.9.0.0", older), (None, self.version, archive)):
+            lab_module.offer(lab, files, archive, offered)
+            [entry] = json.loads(files[lab_module.CATALOGUE_PATH])
+            [found] = entry["versions"]
+            self.assertEqual((found["version"], found["checksum"]), (expected, package.md5(packed)))
+            self.assertEqual(files[lab_module.urllib.parse.urlsplit(found["sourceUrl"]).path], packed.read_bytes())
 
 
 class WorkflowCase(unittest.TestCase):

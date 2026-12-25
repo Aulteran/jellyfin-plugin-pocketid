@@ -9,10 +9,13 @@ See docs/LAB.md. Needs Python 3.9 or later, `lsof` and `openssl`; uses only the 
 """
 
 import argparse
+import contextlib
+import datetime
 import hashlib
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import signal
@@ -26,10 +29,12 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package  # noqa: E402
+import release  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 SOLUTION = REPO / "Jellyfin.Plugin.PocketId.slnx"
@@ -44,6 +49,7 @@ JELLYFIN_PORT = int(os.environ.get("POCKETID_LAB_JELLYFIN_PORT", "18096"))
 POCKETID_PORT = int(os.environ.get("POCKETID_LAB_POCKETID_PORT", "18411"))
 CLUSTER_PORT = int(os.environ.get("POCKETID_LAB_CLUSTER_PORT", "18414"))
 HTTPS_PORT = int(os.environ.get("POCKETID_LAB_HTTPS_PORT", "18443"))
+CATALOGUE_PORT = int(os.environ.get("POCKETID_LAB_CATALOGUE_PORT", "18480"))
 PORT_STEP = 1000
 MAX_INSTANCES = 4
 
@@ -84,7 +90,8 @@ def say(text):
 class Lab:
     """One pair of servers. Instances share the tools and nothing else: each has its own ports and data."""
 
-    def __init__(self, root, version, instance=1):
+    def __init__(self, root, version, instance=1, data_version=None):
+        """`data_version` is the Jellyfin that made the data, if another one now runs on it."""
         self.root = Path(root).expanduser().resolve()
         if not self.root.is_dir():
             raise LabError(f"The lab folder does not exist: {self.root}")
@@ -95,18 +102,21 @@ class Lab:
         if instance not in range(1, MAX_INSTANCES + 1):
             raise LabError(f"The instance must be a number from 1 to {MAX_INSTANCES}.")
         self.version = version
+        self.data_version = data_version or version
         self.instance = instance
+        self.package = None  # A finished zip to test, in place of the one that was just built.
         offset = (instance - 1) * PORT_STEP
         self.jellyfin_port = JELLYFIN_PORT + offset
         self.pocketid_port = POCKETID_PORT + offset
         self.cluster_port = CLUSTER_PORT + offset
         self.https_port = HTTPS_PORT + offset
+        self.catalogue_port = CATALOGUE_PORT + offset
         self.jellyfin_url = f"http://localhost:{self.jellyfin_port}"
         self.https_url = f"https://localhost:{self.https_port}"
         self.pocketid_url = f"http://localhost:{self.pocketid_port}"
         self.data_name = "data" if instance == 1 else f"data-{instance}"
         self.data = self.root / self.data_name
-        self.jellyfin_data = self.data / f"jellyfin-{version}"
+        self.jellyfin_data = self.data / f"jellyfin-{self.data_version}"
         self.pocketid_data = self.data / "pocket-id"
         self.credentials_file = self.data / "credentials.json"
         self.dotnet = self.root / "dotnet" / "dotnet"
@@ -136,7 +146,7 @@ class Lab:
         os.replace(temporary, self.credentials_file)
 
     def jellyfin_credentials(self):
-        return self.credentials().get("jellyfin", {}).get(self.version)
+        return self.credentials().get("jellyfin", {}).get(self.data_version)
 
 
 def reset(lab):
@@ -454,7 +464,7 @@ def start_jellyfin(lab):
                http("GET", f"{lab.jellyfin_url}/health") == "Healthy")
     assert_loopback_only(lab, "jellyfin")
     credentials = lab.credentials()
-    credentials["activeJellyfin"] = lab.version
+    credentials["activeJellyfin"] = lab.data_version
     lab.save_credentials(credentials)
 
 
@@ -595,7 +605,7 @@ def seed_jellyfin(lab):
 
     wait_until("the library scan", library_is_scanned)
     credentials = lab.credentials()
-    credentials.setdefault("jellyfin", {})[lab.version] = {"url": lab.jellyfin_url, "users": users}
+    credentials.setdefault("jellyfin", {})[lab.data_version] = {"url": lab.jellyfin_url, "users": users}
     lab.save_credentials(credentials)
     say("Seeded Jellyfin: 4 users, 2 movies, 1 episode.")
 
@@ -687,6 +697,14 @@ def build(lab):
     return target
 
 
+def built_package(lab):
+    """The zip to test: the one that was named, or the one of the last build."""
+    archive = lab.package or REPO / "artifacts" / f"pocketid_{package.read_meta()['version']}.zip"
+    if not archive.is_file():
+        raise LabError(f"There is no package {archive}. Run `build` first.")
+    return archive
+
+
 def plugin_folder(lab, prefix, version):
     return lab.jellyfin_data / "data" / "plugins" / f"{prefix}_{version}"
 
@@ -700,7 +718,7 @@ def remove_plugin(lab, folder):
 
 
 def load_plugin(lab, archive=None):
-    archive = archive or build(lab)
+    archive = archive or lab.package or build(lab)
     if not lab.jellyfin_credentials():
         raise LabError("Jellyfin has not been seeded. Run `start` and `seed` first.")
     stop_process(lab, "jellyfin")
@@ -765,8 +783,9 @@ def unload_probe(lab):
     start_jellyfin(lab)
 
 
-def health(lab):
+def health(lab, plugin_version=None):
     """Check the servers and that Jellyfin really accepted the plugin, not only that it is up."""
+    plugin_version = plugin_version or package.read_meta()["version"]
     for name in SERVERS:
         if not running_pid(lab, name):
             raise LabError(f"{name} is not running.")
@@ -781,9 +800,9 @@ def health(lab):
     meta = package.read_meta()
     plugins = jellyfin_api(lab, "GET", "/Plugins", token=admin_token(lab))
     ours = [p for p in plugins if p["Id"].replace("-", "") == meta["guid"].replace("-", "")]
-    if len(ours) != 1 or ours[0]["Status"] != "Active" or ours[0]["Version"] != meta["version"]:
+    if len(ours) != 1 or ours[0]["Status"] != "Active" or ours[0]["Version"] != plugin_version:
         raise LabError(f"The plugin is not active in Jellyfin: {ours}")
-    say(f"HEALTHY: Jellyfin {version}, Pocket ID, plugin {meta['version']} is Active.")
+    say(f"HEALTHY: Jellyfin {version}, Pocket ID, plugin {plugin_version} is Active.")
 
 
 def check_tools(lab):
@@ -824,7 +843,7 @@ def status(lab):
 
 def everything(lab, archive=None):
     """Build, start two clean servers, load the plugin and check it. Leaves the servers running."""
-    archive = archive or build(lab)  # First, so that a broken build does not cost the existing lab data.
+    archive = archive or lab.package or build(lab)  # First, so that a broken build does not cost the existing lab data.
     stop(lab)
     reset(lab)
     start(lab)
@@ -861,9 +880,7 @@ def unit_tests(lab):
 def rounds(lab):
     """Run every lab round on this instance, from clean data. Needs a finished build. Always stops the servers."""
     try:
-        archive = REPO / "artifacts" / f"pocketid_{package.read_meta()['version']}.zip"
-        if not archive.is_file():
-            raise LabError("Nothing is built. Run `build` first.")
+        archive = built_package(lab)
         everything(lab, archive)
         check_empty_rounds_fail(lab)
         lab_tests(lab, "Plugin")
@@ -896,6 +913,256 @@ def rounds(lab):
         health(lab)
     finally:
         stop(lab)
+
+
+# ----------------------------------------------------------------------------- installing and updating
+
+
+CATALOGUE_PATH = "/releases/latest/download/repository.json"
+
+
+@contextlib.contextmanager
+def catalogue(lab):
+    """A plugin repository on localhost. It answers as GitHub does for the files of a release: with a redirect, and
+    without saying that the file is JSON. Yields the files that it serves, by path."""
+    files = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            stored = self.path[len("/stored"):] if self.path.startswith("/stored/") else None
+            content = files.get(stored or self.path)
+            self.send_response(404 if content is None else 200 if stored else 302)
+            if content is not None and not stored:
+                self.send_header("Location", f"/stored{self.path}")
+            body = content if content is not None and stored else b""
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *arguments):
+            pass
+
+    if not port_is_free(lab.catalogue_port):
+        raise LabError(f"Port {lab.catalogue_port} is in use by something else.")
+    server = ThreadingHTTPServer(("127.0.0.1", lab.catalogue_port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield files
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def package_meta(archive):
+    with zipfile.ZipFile(archive) as zipped:
+        return json.loads(zipped.read("meta.json"))
+
+
+def older_package(lab, archive):
+    """The same plugin with a lower version, for trying an update when no older package is given."""
+    target = lab.data / "run" / "pocketid_0.9.0.0.zip"
+    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as copy:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "meta.json":
+                content = json.dumps({**json.loads(content), "version": "0.9.0.0"}).encode()
+            copy.writestr(name, content)
+    return target
+
+
+def offer(lab, files, archive, older=None):
+    """Put a package into the catalogue, as at a release. Jellyfin reads the file that scripts/release.py makes."""
+    base = f"http://localhost:{lab.catalogue_port}/releases"
+    if older is None:
+        url = f"{base}/download/current/{archive.name}"
+        content = release.repository(archive, url)
+    else:
+        url = f"{base}/download/older/{older.name}"
+        [entry] = release.repository(archive, f"{base}/download/current/{archive.name}")
+        old = {**entry["versions"][0], "version": package_meta(older)["version"], "sourceUrl": url, "checksum": package.md5(older)}
+        content = [{**entry, "versions": [old]}]
+    files[urllib.parse.urlsplit(url).path] = (older or archive).read_bytes()
+    files[CATALOGUE_PATH] = json.dumps(content).encode()
+    return content
+
+
+def add_repository(lab):
+    """What the page "Repositories" does."""
+    jellyfin_api(lab, "POST", "/Repositories", [{
+        "Name": "Pocket ID", "Url": f"http://localhost:{lab.catalogue_port}{CATALOGUE_PATH}", "Enabled": True}], admin_token(lab))
+
+
+def install_from_catalogue(lab):
+    """Click "Install" on the plugin's page. Return its version. Jellyfin uses it after a restart."""
+    token, guid = admin_token(lab), package.read_meta()["guid"]
+    [offered] = [p for p in jellyfin_api(lab, "GET", "/Packages", token=token) if p["guid"].replace("-", "") == guid.replace("-", "")]
+    query = urllib.parse.urlencode({
+        "assemblyGuid": guid, "version": offered["versions"][0]["version"], "repositoryUrl": offered["versions"][0]["repositoryUrl"]})
+    jellyfin_api(lab, "POST", f"/Packages/Installed/{urllib.parse.quote(offered['name'])}?{query}", token=token)
+    return offered["versions"][0]["version"]
+
+
+def plugin_folders(lab):
+    """The names of all folders in Jellyfin's plugins folder that hold this plugin, in any version."""
+    folder = lab.jellyfin_data / "data" / "plugins"
+    return sorted(f.parent.name for f in folder.glob("*/meta.json")
+                  if json.loads(f.read_text(encoding="utf-8"))["guid"] == package.read_meta()["guid"])
+
+
+def expect_folders(lab, *versions):
+    expected = sorted(f"{package.read_meta()['name']}_{version}" for version in versions)
+    if plugin_folders(lab) != expected:
+        raise LabError(f"Expected the plugin in {expected}, found {plugin_folders(lab)}.")
+
+
+def run_task(lab, key):
+    """Run one of Jellyfin's scheduled tasks and wait for its end."""
+    token = admin_token(lab)
+
+    def task():
+        return next(t for t in jellyfin_api(lab, "GET", "/ScheduledTasks", token=token) if t["Key"] == key)
+
+    before = (task().get("LastExecutionResult") or {}).get("EndTimeUtc")
+    jellyfin_api(lab, "POST", f"/ScheduledTasks/Running/{task()['Id']}", token=token)
+    wait_until(f"the task {key}", lambda: task()["State"] == "Idle"
+               and (task().get("LastExecutionResult") or {}).get("EndTimeUtc") != before, 60)
+
+
+def timed(what, action):
+    started = time.monotonic()
+    result = action()
+    say(f"TIME {what}: {time.monotonic() - started:.1f} seconds")
+    return result
+
+
+def install_test(lab, older=None):
+    """Install the plugin from a catalogue on localhost, then update an older version of it. Always stops the servers."""
+    archive = built_package(lab)
+    current = package_meta(archive)["version"]
+    try:
+        with catalogue(lab) as files:
+            stop(lab)
+            reset(lab)
+            start(lab)
+            seed(lab)
+
+            # A package that is not the one in the repository file is not installed.
+            wrong = offer(lab, files, archive)
+            wrong[0]["versions"][0]["checksum"] = "0" * 32
+            files[CATALOGUE_PATH] = json.dumps(wrong).encode()
+            add_repository(lab)
+            try:
+                install_from_catalogue(lab)
+            except HttpFailure:
+                pass
+            expect_folders(lab)
+            say("A package with a wrong checksum was refused.")
+
+            offer(lab, files, archive)
+            timed("installing from the catalogue", lambda: install_from_catalogue(lab))
+            expect_folders(lab, current)
+            timed("restarting Jellyfin", lambda: restart_jellyfin(lab))
+            health(lab, current)
+            set_up_plugin(lab)
+            lab_tests(lab, "Installed")
+
+            # Now somebody who has an older version.
+            stop(lab)
+            reset(lab)
+            start(lab)
+            seed(lab)
+            # The page takes the version from the DLL, and only a package that is really older has another one there.
+            shown = package_meta(older)["version"] if older else current
+            older = older or older_package(lab, archive)
+            before = package_meta(older)["version"]
+            offer(lab, files, archive, older)
+            add_repository(lab)
+            install_from_catalogue(lab)
+            restart_jellyfin(lab)
+            expect_folders(lab, before)
+            health(lab, shown)
+            set_up_plugin(lab)
+            lab_tests(lab, "BeforeUpdate")
+
+            offer(lab, files, archive)
+            timed("updating with Jellyfin's task", lambda: run_task(lab, "PluginUpdates"))
+            expect_folders(lab, before, current)
+            since = log_time()
+            timed("restarting Jellyfin", lambda: restart_jellyfin(lab))
+            health(lab, current)
+            expect_folders(lab, current)
+            lab_tests(lab, "AfterUpdate")
+            check_log(lab, since)
+        say(f"INSTALLED {current} from the catalogue, and UPDATED {before} to {current}, on Jellyfin {lab.version}.")
+    finally:
+        stop(lab)
+
+
+LOG_ENTRY = re.compile(r"^\[([\d-]+ [\d:]+)\.\d+ [+-][\d:]+\] \[(ERR|FTL)\] \[\d+\] (\S+): (.*)$")
+
+
+def log_time():
+    """Now, as Jellyfin writes it in its log."""
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def check_log(lab, since):
+    """Fail if Jellyfin logged a fatal error since then, or an error that is not just the refusal of a request."""
+    entries = []
+    for file in sorted((lab.jellyfin_data / "log").glob("log_*.log")):
+        with open(file, encoding="utf-8", errors="replace") as lines:
+            entries += [match.groups()[1:] for match in map(LOG_ENTRY.match, lines) if match and match[1] >= since]
+    # Jellyfin logs a request that it refuses, such as a wrong password, as an error of this part.
+    other = [entry for entry in entries if entry[0] == "FTL" or entry[1] != "Jellyfin.Api.Middleware.ExceptionMiddleware"]
+    for level, source, text in other:
+        say(f"{level} {source}: {text[:200]}")
+    if other:
+        raise LabError(f"Jellyfin logged {len(other)} errors.")
+    say(f"The log has no fatal error, and no error but {len(entries)} refused requests.")
+
+
+def update_test(lab, version):
+    """Move a Jellyfin with its data to another version, and back with a backup. Always stops the servers."""
+    newer = Lab(lab.root, version, lab.instance, data_version=lab.data_version)
+    # Not in lab.data, where the tests expect to find only one server's files.
+    backup = lab.root / f"{lab.data_name}-backup"
+    try:
+        everything(lab, built_package(lab))
+        lab_tests(lab, "BeforeUpdate")
+        stop_process(lab, "jellyfin")
+        remove_backup(lab, backup)
+        timed("backing up", lambda: shutil.copytree(lab.jellyfin_data, backup, symlinks=True))
+        (backup / MARKER).touch()
+
+        since = log_time()
+        timed(f"starting Jellyfin {newer.version} on the data of {lab.version}", lambda: start_jellyfin(newer))
+        health(newer)
+        lab_tests(newer, "AfterUpdate")
+        check_log(newer, since)
+        say(f"UPDATED Jellyfin {lab.version} to {newer.version}.")
+
+        # As if something had gone wrong: the old version again, with the backup in the same place.
+        stop_process(newer, "jellyfin")
+        shutil.rmtree(lab.jellyfin_data)
+        timed("restoring", lambda: shutil.copytree(backup, lab.jellyfin_data, symlinks=True))
+        (lab.jellyfin_data / MARKER).unlink()
+        since = log_time()
+        start_jellyfin(lab)
+        health(lab)
+        lab_tests(lab, "AfterRestore")
+        check_log(lab, since)
+        say(f"RESTORED Jellyfin {lab.version}.")
+        remove_backup(lab, backup)
+    finally:
+        stop(lab)
+
+
+def remove_backup(lab, backup):
+    if backup.is_symlink() or (backup.exists() and not (backup / MARKER).is_file()):
+        raise LabError(f"{backup} exists but this script did not create it.")
+    if backup.exists():
+        shutil.rmtree(backup)
 
 
 PART_LIMIT = 45 * 60
@@ -936,7 +1203,8 @@ def run_parts(parts, serial=False):
 
 
 def verify(labs, serial=False):
-    """Build once, then run the script tests, the unit tests and the lab rounds of each Jellyfin version."""
+    """Build once, then run the script tests, the unit tests and the lab rounds of each Jellyfin version.
+    After that install and update the plugin in each version and, with two versions, update Jellyfin itself."""
     for lab in labs:
         stop(lab)
     build(labs[0])
@@ -949,6 +1217,16 @@ def verify(labs, serial=False):
         parts[f"jellyfin {lab.version}"] = [
             *script, "--jellyfin", lab.version, "--instance", str(lab.instance), "rounds"]
     run_parts(parts, serial)
+
+    parts = {}
+    for lab in labs:
+        parts[f"install {lab.version}"] = [
+            *script, "--jellyfin", lab.version, "--instance", str(lab.instance), "install-test"]
+    if len(labs) > 1 and labs[-1].instance < MAX_INSTANCES:
+        parts[f"update {labs[0].version} to {labs[-1].version}"] = [
+            *script, "--jellyfin", f"{labs[0].version},{labs[-1].version}", "--instance", str(labs[-1].instance + 1),
+            "update-test"]
+    run_parts(parts, serial)
     say("VERIFIED")
 
 
@@ -957,6 +1235,8 @@ COMMANDS = {
     "verify": (verify, "build, then every test from a clean start; takes several versions"),
     "rounds": (rounds, "the lab rounds of `verify` for one version, without building"),
     "unit-tests": (unit_tests, "the unit tests, without building"),
+    "install-test": (install_test, "install the plugin from a catalogue and update an older version, without building"),
+    "update-test": (update_test, "move Jellyfin with its data to a newer version and back; takes two versions"),
     "start": (start, "start both servers"),
     "stop": (stop, "stop the servers this script started"),
     "status": (status, "show what is running"),
@@ -980,10 +1260,14 @@ def main(argv=None):
                         help="lab folder (default: $POCKETID_LAB)")
     parser.add_argument("--jellyfin", default=os.environ.get("POCKETID_LAB_JELLYFIN", "12.0"),
                         metavar="VERSION", help="Jellyfin version to run (default: 12.0). "
-                        "`verify` takes several, such as 12.0,12.4, and runs them side by side")
+                        "`verify` takes several, such as 12.0,12.4, and runs them side by side. "
+                        "`update-test` takes the old and the new one")
     parser.add_argument("--instance", type=int, default=1, metavar="N",
                         help=f"which pair of servers, 1 to {MAX_INSTANCES} (default: 1). Each has its own "
                         "ports and data folder")
+    parser.add_argument("--package", metavar="ZIP", help="test this finished package and do not build one")
+    parser.add_argument("--older-package", metavar="ZIP",
+                        help="the package that `install-test` updates (default: the same plugin with a lower version)")
     parser.add_argument("--serial", action="store_true", help="make `verify` run one part after another")
     parser.add_argument("command", choices=[*COMMANDS, "dotnet"], metavar="command")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -991,17 +1275,31 @@ def main(argv=None):
     try:
         if not options.lab:
             raise LabError("Set POCKETID_LAB or pass --lab. See docs/LAB.md.")
-        versions = options.jellyfin.split(",") if options.command == "verify" else [options.jellyfin]
+        versions = options.jellyfin.split(",") if options.command in ("verify", "update-test") else [options.jellyfin]
         if len(set(versions)) != len(versions):
             raise LabError("Name each Jellyfin version once.")
-        labs = [Lab(options.lab, version, options.instance + i) for i, version in enumerate(versions)]
+        # The two versions of update-test take turns on the same data.
+        step = 0 if options.command == "update-test" else 1
+        labs = [Lab(options.lab, version, options.instance + i * step) for i, version in enumerate(versions)]
         lab = labs[0]
+        for each in labs:
+            if options.package:
+                each.package = Path(options.package).resolve()
+                built_package(each)
         if options.command == "dotnet":
             dotnet(lab, *options.arguments)
         elif options.arguments:
             raise LabError(f"Unexpected arguments: {options.arguments}")
         elif options.command == "verify":
+            if options.package:
+                raise LabError("`verify` builds its own package. Use --package with `rounds` or `install-test`.")
             verify(labs, options.serial)
+        elif options.command == "update-test":
+            if len(labs) != 2:
+                raise LabError("Name two versions, the old one first: --jellyfin 12.0,12.4 update-test")
+            update_test(lab, labs[1].version)
+        elif options.command == "install-test":
+            install_test(lab, Path(options.older_package).resolve() if options.older_package else None)
         else:
             COMMANDS[options.command][0](lab)
     except (LabError, package.PackageError) as error:

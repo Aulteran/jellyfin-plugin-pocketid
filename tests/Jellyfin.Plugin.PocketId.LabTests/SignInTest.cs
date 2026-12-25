@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json.Nodes;
 using Jellyfin.Plugin.PocketId.Testing;
 using Xunit.Abstractions;
@@ -10,6 +12,9 @@ namespace Jellyfin.Plugin.PocketId.LabTests;
 public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
 {
     protected const string Outside = "203.0.113.7";
+
+    /// <summary>A PNG file of 8 by 8 green pixels.</summary>
+    protected const string Green = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mOQWyCHFTEMLQkAfgM3AcWMNBIAAAAASUVORK5CYII=";
 
     /// <summary>Gets the file that carries one session over a restart, from one round of tests to the next.</summary>
     protected string RestartFile => Path.Combine(Lab.Data, "run", "before-restart.json");
@@ -133,6 +138,14 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
         using var response = await Lab.Http.SendAsync(request);
         var content = await response.Content.ReadAsStringAsync();
         return (response.StatusCode, response.IsSuccessStatusCode ? Text(JsonNode.Parse(content)!["AccessToken"]) : null);
+    }
+
+    /// <summary>Uploads a picture as Jellyfin's own profile page does.</summary>
+    protected async Task UploadPictureAsync(string userId, string picture, string token)
+    {
+        using var body = new ByteArrayContent(Encoding.ASCII.GetBytes(picture));
+        body.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        await Lab.JellyfinAsync(HttpMethod.Post, $"/UserImage?userId={userId}", body, token);
     }
 
     /// <summary>Waits until a token has stopped working and returns how long that took.</summary>
