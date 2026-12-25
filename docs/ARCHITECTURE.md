@@ -345,6 +345,9 @@ without it is not certain.
 **Not reached:** Pocket ID tells only clients that a person has signed in to. Someone who came by SCIM and only ever
 used a password gets no token. Their sessions end at the next sync.
 
+**A TV that is being let in.** Jellyfin starts a Quick Connect session when it is confirmed, not when the TV asks for it. So it
+ends with the others, and the TV gets a token that does not work.
+
 ## Passwords
 
 `PUT /PocketId/admin/passwords` with `{"mode": "RefuseSelected", "selected": ["<Jellyfin user ID>"]}`. Leave
@@ -396,8 +399,8 @@ administrator**, or anyone who knows the name can lock them out.
 
 ### Without the plugin
 
-This is what happens when the plugin is removed or disabled while passwords are refused. The rounds `Stopped` and
-`AfterStop` show it.
+This is what happens when the plugin is removed or disabled while passwords are refused. The rounds `Disabled`, `Stopped`
+and `AfterStop` show it.
 
 - The recovery administrator, and everyone whose password was not refused, signs in as always.
 - Refused accounts stay closed. Jellyfin does not find their provider and answers 401. **It now counts these as wrong passwords**, so an
@@ -423,8 +426,8 @@ Each is shown in [Assumptions](ASSUMPTIONS.md).
 - `[AllowAnonymous]` on a controller overrides `[Authorize]` on its actions. Put it on actions.
   `ControllerRulesTests` fails if an action has neither.
 - Expect logout tokens with and without `sid` for the same event, in any order.
-- Jellyfin's web client shows "not authorized, contact the administrator" for a 403 and "invalid username or
-  password" for a 401.
+- Jellyfin's web client has a text for 403 ("not authorized, contact the administrator") and another for 401 ("invalid
+  username or password"). Read in its files, not looked at in a browser.
 
 ## Packaging
 

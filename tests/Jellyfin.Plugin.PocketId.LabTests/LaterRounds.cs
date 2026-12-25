@@ -192,15 +192,37 @@ public class PasswordsRestartedTests(ITestOutputHelper output) : PasswordTest(ou
     }
 }
 
-/// <summary>Runs while Jellyfin is running without the plugin. Phase 5 writes the uninstall guide from this.</summary>
-[Trait("Lab", "Stopped")]
-public class PasswordsStoppedTests(ITestOutputHelper output) : PasswordTest(output, keepLinks: true), IAsyncLifetime
+/// <summary>Base for tests of passwords while there is no plugin to talk to.</summary>
+public abstract class PasswordWithoutPluginTest(ITestOutputHelper output) : PasswordTest(output), IAsyncLifetime
 {
-    // There is no plugin to talk to.
     Task IAsyncLifetime.InitializeAsync() => Task.CompletedTask;
 
     Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
+}
 
+/// <summary>Runs after an administrator disabled the plugin on Jellyfin's page and restarted.</summary>
+[Trait("Lab", "Disabled")]
+public class PasswordsDisabledTests(ITestOutputHelper output) : PasswordWithoutPluginTest(output)
+{
+    [Fact]
+    public async Task With_the_plugin_disabled_refused_accounts_stay_closed()
+    {
+        var recovery = Lab.JellyfinUser("recovery");
+        Assert.Equal(HttpStatusCode.OK, await TryAsync(recovery));
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(HttpMethod.Get, "/PocketId/start", null, null));
+
+        // Only once: Jellyfin counts it, and the next round needs the account.
+        var user = (await ReadRefusedAsync())[2];
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PasswordAsync(user.Name, user.Password)).Status);
+        Assert.Equal(1, (int)(await GetUserAsync(user.Id))["Policy"]!["InvalidLoginAttemptCount"]!);
+        Evidence("plugin disabled on Jellyfin's page: 401 for a refused account, counted; recovery administrator OK");
+    }
+}
+
+/// <summary>Runs while Jellyfin is running without the plugin. Phase 5 writes the uninstall guide from this.</summary>
+[Trait("Lab", "Stopped")]
+public class PasswordsStoppedTests(ITestOutputHelper output) : PasswordWithoutPluginTest(output)
+{
     [Fact]
     public async Task Without_the_plugin_refused_accounts_stay_closed_until_an_administrator_opens_them()
     {

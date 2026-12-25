@@ -85,12 +85,15 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
     protected Task<HttpStatusCode> TokenStatusAsync(string token) => StatusAsync(HttpMethod.Get, "/Users/Me", null, token);
 
     /// <summary>Signs a TV in with Quick Connect: it shows a code, and someone who is signed in confirms it.</summary>
-    protected async Task<string> QuickConnectAsync(string token)
+    /// <param name="token">The token of whoever confirms.</param>
+    /// <param name="between">What happens after that and before the TV asks for its token.</param>
+    protected async Task<string> QuickConnectAsync(string token, Func<Task>? between = null)
     {
         var television = NewName("lab-tv");
         var started = await SendAsync(HttpMethod.Post, "/QuickConnect/Initiate", null);
         var code = Text(started["Code"]);
         await Lab.JellyfinAsync(HttpMethod.Post, $"/QuickConnect/Authorize?code={code}", null, token);
+        await (between?.Invoke() ?? Task.CompletedTask);
         var session = await SendAsync(
             HttpMethod.Post, "/Users/AuthenticateWithQuickConnect", new { Secret = Text(started["Secret"]) });
         return Text(session["AccessToken"]);

@@ -35,7 +35,8 @@ without a filter. `verify` runs the rounds in this order:
 | `SignOut` | Pocket ID ends sessions |
 | `Passwords` | Passwords are refused and allowed again. Every test ends with the mode `Allow` |
 | `BeforeStop` | Leaves accounts for the next rounds, and passwords refused |
-| `PasswordsRestarted` | Jellyfin was restarted |
+| `PasswordsRestarted` | Jellyfin was restarted. Runs again after the next round |
+| `Disabled` | The plugin was disabled on Jellyfin's plugin page |
 | `Stopped` | Jellyfin runs without the plugin. Accounts are changed by hand |
 | `AfterStop` | The plugin is back |
 | `Logs` | Last: searches Jellyfin's logs for every secret the earlier rounds saw |

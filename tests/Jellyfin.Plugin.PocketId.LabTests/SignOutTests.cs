@@ -163,6 +163,31 @@ public class SignOutTests(ITestOutputHelper output) : ScimTest(output)
         Evidence($"{(signOut ? "signed out" : "removed from the group")} while the page still had its ticket: no session, 409 access_changed");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_TV_that_was_confirmed_before_and_asks_after_the_loss_of_access_gets_nothing(bool afterSync)
+    {
+        var person = await CreatePersonAsync();
+        using var browser = await OpenBrowserAsync(person.Id);
+        var (_, web) = await browser.SignInAsync();
+        await SyncTwiceAsync();
+        var television = await QuickConnectAsync(web, async () =>
+        {
+            await SetGroupAsync(person.Id, member: false);
+            await WaitForEndAsync(web);
+            if (afterSync)
+            {
+                await SyncTwiceAsync();
+            }
+        });
+
+        // Jellyfin starts the session when it is confirmed, so it has ended with the others. The TV gets a dead token.
+        await WaitForEndAsync(television);
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(HttpMethod.Post, "/QuickConnect/Authorize?code=000000", null, web));
+        Evidence($"Quick Connect confirmed, then removed from the group{(afterSync ? " and synced" : string.Empty)}, then the TV asks: its token does not work");
+    }
+
     [Fact]
     public async Task Pocket_ID_tries_again_when_the_plugin_could_not_answer()
     {

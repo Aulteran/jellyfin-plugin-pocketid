@@ -683,6 +683,14 @@ def unload_plugin(lab):
     start_jellyfin(lab)
 
 
+def enable_plugin(lab, enabled):
+    """Enable or disable the plugin as on Jellyfin's plugin page, and restart, which Jellyfin needs for it."""
+    meta = package.read_meta()
+    jellyfin_api(lab, "POST", f"/Plugins/{meta['guid']}/{meta['version']}/{'Enable' if enabled else 'Disable'}",
+                 token=admin_token(lab))
+    restart_jellyfin(lab)
+
+
 def set_up_plugin(lab):
     """Give the plugin its settings, as an administrator would."""
     client = lab.credentials()["pocketId"]["client"]
@@ -837,6 +845,11 @@ def rounds(lab):
         lab_tests(lab, "Passwords")
         lab_tests(lab, "BeforeStop")
         restart_jellyfin(lab)
+        lab_tests(lab, "PasswordsRestarted")
+        enable_plugin(lab, False)
+        lab_tests(lab, "Disabled")
+        enable_plugin(lab, True)
+        health(lab)
         lab_tests(lab, "PasswordsRestarted")
         unload_plugin(lab)
         lab_tests(lab, "Stopped")
