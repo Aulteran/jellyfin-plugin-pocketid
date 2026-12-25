@@ -204,6 +204,15 @@ public sealed class SignInTests : HostTest
             await FailAsync(c => c.Replace("code=", "code=0", StringComparison.Ordinal));
         }
 
+        // An error in the address is not logged at all, or everybody could make as many reasons as they like.
+        for (var i = 0; i < 20; i++)
+        {
+            await FailAsync(c => $"{c[..c.IndexOf('?', StringComparison.Ordinal)]}?error=made-up-{i}&state={QueryHelpers.ParseQuery(new Uri(c).Query)["state"]}");
+        }
+
+        Assert.DoesNotContain("made-up", Host.Log.Text, StringComparison.Ordinal);
+        Assert.Equal(1, Lines("sign-in refused"));
+
         // Another reason is not hidden by that.
         await FailAsync(c => c + "&iss=https%3A%2F%2Fid.example.org");
         Assert.Equal((1, 1, 2), (Lines("refused: invalid_grant "), Lines("refused: callback_wrong_issuer "), Lines("sign-in refused")));

@@ -20,8 +20,8 @@ server**.
 
 Quick Connect works in every passwords setting, because it uses no password.
 
-- **You lose access in Pocket ID:** the TV is signed out too, like all your sessions. A film that is
-  already playing can go on to its end if the TV plays the file as it is. A converted one stops.
+- **You lose access in Pocket ID:** the TV is signed out too, like all your sessions. A converted
+  film stops. Signing out does not stop a film that the TV plays directly from the file.
 - **You sign out of Pocket ID in your browser:** only the Jellyfin session of that browser ends. The TV stays
   signed in.
 - **You lose a TV or phone:** remove it in Jellyfin under Dashboard, **Devices**.
