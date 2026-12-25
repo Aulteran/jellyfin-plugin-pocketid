@@ -11,7 +11,7 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
     protected const string Outside = "203.0.113.7";
 
     /// <summary>Gets the file that carries one session over a restart, from one round of tests to the next.</summary>
-    protected string RestartFile => Path.Combine(Lab.Root, "data", "run", "before-restart.json");
+    protected string RestartFile => Path.Combine(Lab.Data, "run", "before-restart.json");
 
     /// <summary>Creates a Pocket ID user, by default in the group that may use Jellyfin.</summary>
     protected async Task<(string Id, string Name)> CreatePersonAsync(bool inGroup = true)

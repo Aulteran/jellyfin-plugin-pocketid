@@ -10,9 +10,10 @@ public sealed class Lab : IDisposable
     private readonly JsonNode _credentials;
     private readonly JsonNode _jellyfinUsers;
 
-    private Lab(string root, JsonNode credentials)
+    private Lab(string root, string data, JsonNode credentials)
     {
         Root = root;
+        Data = data;
         _credentials = credentials;
         var jellyfin = credentials["jellyfin"]![credentials["activeJellyfin"]!.GetValue<string>()]!;
         _jellyfinUsers = jellyfin["users"]!;
@@ -23,6 +24,9 @@ public sealed class Lab : IDisposable
 
     /// <summary>Gets the lab folder.</summary>
     public string Root { get; }
+
+    /// <summary>Gets the folder with the data of these two servers. Another pair may be running with its own.</summary>
+    public string Data { get; }
 
     /// <summary>Gets Jellyfin's address, without a trailing slash.</summary>
     public string JellyfinUrl { get; }
@@ -51,14 +55,16 @@ public sealed class Lab : IDisposable
     public static Lab Open()
     {
         var root = Environment.GetEnvironmentVariable("POCKETID_LAB");
-        var file = string.IsNullOrEmpty(root) ? null : Path.Combine(root, "data", "credentials.json");
+        var name = Environment.GetEnvironmentVariable("POCKETID_LAB_DATA") ?? "data";
+        var data = string.IsNullOrEmpty(root) || name != Path.GetFileName(name) ? null : Path.Combine(root, name);
+        var file = data is null ? null : Path.Combine(data, "credentials.json");
         if (!File.Exists(file))
         {
             throw new InvalidOperationException(
                 "These tests need the running lab. Use `python3 scripts/lab.py verify`; see docs/TESTING.md.");
         }
 
-        return new Lab(root!, JsonNode.Parse(File.ReadAllText(file))!);
+        return new Lab(root!, data!, JsonNode.Parse(File.ReadAllText(file))!);
     }
 
     /// <summary>Gets a seeded Pocket ID user's ID.</summary>

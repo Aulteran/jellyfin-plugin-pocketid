@@ -134,6 +134,50 @@ class LabCase(unittest.TestCase):
                 self.assertEqual(root.find("LocalNetworkAddresses/string").text, "127.0.0.1")
 
 
+    def test_instances_share_no_port_and_no_data(self):
+        labs = [Lab(self.lab.root, "12.0", number) for number in range(1, lab_module.MAX_INSTANCES + 1)]
+        ports = [port for lab in labs for port in (lab.jellyfin_port, lab.pocketid_port, lab.cluster_port)]
+        self.assertEqual(len(set(ports)), 3 * len(labs))
+        self.assertEqual(len({lab.data for lab in labs}), len(labs))
+        for wrong in (0, -1, lab_module.MAX_INSTANCES + 1):
+            with self.assertRaisesRegex(LabError, "instance must be"):
+                Lab(self.lab.root, "12.0", wrong)
+
+    def test_reset_and_stop_leave_the_other_instance_alone(self):
+        other = Lab(self.lab.root, "12.0", 2)
+        self.lab.prepare_data()
+        other.prepare_data()
+        process = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        lab_module.record_path(other, "jellyfin").write_text(json.dumps(
+            {"pid": process.pid, "identity": lab_module.process_identity(process.pid)}))
+        lab_module.stop(self.lab)
+        lab_module.reset(self.lab)
+        self.assertFalse(self.lab.data.exists())
+        self.assertEqual(lab_module.running_pid(other, "jellyfin"), process.pid)
+        with self.assertRaisesRegex(LabError, "while running"):
+            lab_module.reset(other)
+
+    def test_dotnet_is_told_which_instance_to_use(self):
+        other = Lab(self.lab.root, "12.0", 2)
+        other.dotnet = Path(sys.executable)
+        with mock.patch.object(lab_module.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            lab_module.dotnet(other, "test")
+        self.assertEqual(run.call_args.kwargs["env"]["POCKETID_LAB_DATA"], "data-2")
+
+    def test_one_failed_part_fails_the_whole_and_the_others_still_finish(self):
+        done = self.outside / "done"
+        good = [sys.executable, "-c", f"import time; time.sleep(0.3); open({str(done)!r}, 'w')"]
+        for serial in (False, True):
+            done.unlink(missing_ok=True)
+            with self.assertRaisesRegex(LabError, "Failed: bad"):
+                lab_module.run_parts({"bad": [sys.executable, "-c", "raise SystemExit(3)"], "good": good}, serial)
+            self.assertTrue(done.exists())
+        lab_module.run_parts({"good": good})
+
+
 class PackageCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

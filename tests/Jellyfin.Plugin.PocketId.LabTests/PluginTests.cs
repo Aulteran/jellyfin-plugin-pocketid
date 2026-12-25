@@ -21,7 +21,7 @@ public class PluginTests(ITestOutputHelper output) : LabTest(output)
     public void No_shipped_DLL_is_already_in_a_Jellyfin_server()
     {
         var plugins = Directory.GetDirectories(
-            Path.Combine(Lab.Root, "data"), "PocketId_*", new EnumerationOptions { RecurseSubdirectories = true });
+            Lab.Data, "PocketId_*", new EnumerationOptions { RecurseSubdirectories = true });
         var shipped = Directory.GetFiles(Assert.Single(plugins), "*.dll").Select(Path.GetFileName).ToHashSet();
         var servers = Directory.GetDirectories(Lab.Root, "jellyfin-*");
         Assert.NotEmpty(shipped);

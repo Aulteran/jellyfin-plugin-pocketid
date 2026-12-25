@@ -52,7 +52,7 @@ public class AfterRestartTests(ITestOutputHelper output) : SignInTest(output)
     private static string SubjectOf(JsonNode session) => Text(session["Person"]!["Subject"]);
 
     private string StateFile() => Assert.Single(Directory.GetFiles(
-        Path.Combine(Lab.Root, "data"), "state.json", new EnumerationOptions { RecurseSubdirectories = true }));
+        Lab.Data, "state.json", new EnumerationOptions { RecurseSubdirectories = true }));
 
     private async Task<List<JsonNode>> SessionsAsync() =>
         [.. JsonNode.Parse(await File.ReadAllTextAsync(StateFile()))!["Sessions"]!.AsArray().Select(s => s!)];
@@ -104,7 +104,7 @@ public partial class LogTests(ITestOutputHelper output) : LabTest(output)
     [Fact]
     public void No_secret_code_or_token_is_in_any_Jellyfin_log()
     {
-        var data = Path.Combine(Lab.Root, "data");
+        var data = Lab.Data;
         List<string> files = [Path.Combine(data, "run", "jellyfin.log")];
         files.AddRange(Directory.GetDirectories(data, "jellyfin-*").SelectMany(d => Directory.GetFiles(Path.Combine(d, "log"))));
         var lines = files.SelectMany(ReadLines).ToList();

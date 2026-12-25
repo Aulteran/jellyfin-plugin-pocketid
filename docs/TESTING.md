@@ -3,7 +3,7 @@
 Set up the [lab](LAB.md) first. This runs everything from a clean start and stops the servers:
 
 ```sh
-python3 scripts/lab.py verify
+python3 scripts/lab.py --jellyfin 12.0,12.4 verify      # or `verify` alone, for 12.0 only
 ```
 
 | Tests | Need | What they cover |

@@ -58,7 +58,8 @@ installs the plugin, restarts Jellyfin, checks that the plugin is active and giv
 | Command | What it does |
 |---|---|
 | `all` | See above |
-| `verify` | `all`, then every test including the [assumption probes](ASSUMPTIONS.md), then `stop` |
+| `verify` | Builds, then runs every test including the [assumption probes](ASSUMPTIONS.md) from clean data. Stops the servers |
+| `rounds`, `unit-tests` | Parts of `verify`, without building |
 | `start`, `stop`, `status` | Start, stop or list the two servers |
 | `reset` | Delete the lab's data. Refuses while a server runs |
 | `seed` | Finish the setup of both servers and create the test data |
@@ -74,9 +75,25 @@ data. Jellyfin uses port 18096 and Pocket ID ports 18411 and 18414. Change them 
 `POCKETID_LAB_JELLYFIN_PORT`, `POCKETID_LAB_POCKETID_PORT` and `POCKETID_LAB_CLUSTER_PORT`, then
 `reset`, because the addresses are stored in the data.
 
+### Two at once
+
+`--instance 2` (up to 4) is a second pair of servers with its own data folder, `data-2`, and ports that
+are 1000 higher. Instances share only the tools and the build output, so do not build while tests of
+another instance run. `start`, `stop`, `reset` and the rest act on one instance.
+
+```sh
+python3 scripts/lab.py --jellyfin 12.0,12.4 verify             # both versions side by side
+python3 scripts/lab.py --jellyfin 12.0,12.4 --serial verify    # one part after another
+```
+
+`verify` builds once. Then the script tests, the unit tests and each version's lab rounds run at the
+same time, every line of output starting with its part's name. All parts finish even if one fails, and
+one failure fails the whole. On 2026-12-25 both commands gave the same result for every test, in 1 minute
+and 2 minutes.
+
 ## What is in it
 
-All of this is in `$POCKETID_LAB/data`:
+All of this is in `$POCKETID_LAB/data`, or `data-2` and so on:
 
 - `credentials.json`: every generated password, key and ID, readable only by you. New on every reset.
 - `jellyfin-<version>/`, `pocket-id/`: the servers' own data.
@@ -105,6 +122,6 @@ those endpoints yet.
 - The servers get a proxy setting that leads nowhere, so their web requests to other computers fail.
   Jellyfin logs one failed attempt to read its plugin catalogue at first start. That is expected.
 - `stop` uses the recorded process ID, and only if the start time and command still match.
-- `reset` deletes only `$POCKETID_LAB/data`, and only if this script created it and it is not a link.
+- `reset` deletes only the instance's data folder, and only if this script created it and it is not a link.
 - The script refuses a lab folder inside the repository.
 - .NET and NuGet keep their files in the lab folder too.

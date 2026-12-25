@@ -38,7 +38,7 @@ internal sealed partial class JellyfinBrowser : IDisposable
 
     public string DeviceId { get; } = Guid.NewGuid().ToString("N");
 
-    private static string SecretsFile(Lab lab) => Path.Combine(lab.Root, "data", "run", "secrets-seen.json");
+    private static string SecretsFile(Lab lab) => Path.Combine(lab.Data, "run", "secrets-seen.json");
 
     public static List<string> SecretsSeen(Lab lab) =>
         [.. File.ReadAllLines(SecretsFile(lab)).Select(l => JsonSerializer.Deserialize<string>(l)!).Distinct()];

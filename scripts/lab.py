@@ -3,6 +3,7 @@
 
     export POCKETID_LAB=/path/to/lab        # or pass --lab; keep it outside the repository
     python3 scripts/lab.py all              # build, reset, start, seed, load the plugin, check health
+    python3 scripts/lab.py --jellyfin 12.0,12.4 verify      # every test, on both versions at once
 
 See docs/LAB.md. Needs Python 3.9 or later and `lsof`; uses only the standard library.
 """
@@ -18,6 +19,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -37,11 +39,12 @@ PROBE = "Jellyfin.Plugin.PocketId.Probe"
 PROBE_GUID = "57ef9b76-80a5-486b-85da-e410c4c489c7"
 
 # Not the default ports, so the lab can never be confused with a real server on this machine.
+# These are for instance 1. Every further instance adds PORT_STEP.
 JELLYFIN_PORT = int(os.environ.get("POCKETID_LAB_JELLYFIN_PORT", "18096"))
 POCKETID_PORT = int(os.environ.get("POCKETID_LAB_POCKETID_PORT", "18411"))
 CLUSTER_PORT = int(os.environ.get("POCKETID_LAB_CLUSTER_PORT", "18414"))
-JELLYFIN_URL = f"http://localhost:{JELLYFIN_PORT}"
-POCKETID_URL = f"http://localhost:{POCKETID_PORT}"
+PORT_STEP = 1000
+MAX_INSTANCES = 4
 
 # Hashes for the macOS arm64 files. "published" was compared with a checksum the project publishes.
 # "recorded" is only what we saw: it detects a changed file but does not prove where it came from.
@@ -75,7 +78,9 @@ def say(text):
 
 
 class Lab:
-    def __init__(self, root, version):
+    """One pair of servers. Instances share the tools and nothing else: each has its own ports and data."""
+
+    def __init__(self, root, version, instance=1):
         self.root = Path(root).expanduser().resolve()
         if not self.root.is_dir():
             raise LabError(f"The lab folder does not exist: {self.root}")
@@ -83,8 +88,18 @@ class Lab:
             raise LabError("Keep the lab outside the repository: it holds generated passwords.")
         if not version.replace(".", "").isdigit():
             raise LabError(f"Not a Jellyfin version: {version}")
+        if instance not in range(1, MAX_INSTANCES + 1):
+            raise LabError(f"The instance must be a number from 1 to {MAX_INSTANCES}.")
         self.version = version
-        self.data = self.root / "data"
+        self.instance = instance
+        offset = (instance - 1) * PORT_STEP
+        self.jellyfin_port = JELLYFIN_PORT + offset
+        self.pocketid_port = POCKETID_PORT + offset
+        self.cluster_port = CLUSTER_PORT + offset
+        self.jellyfin_url = f"http://localhost:{self.jellyfin_port}"
+        self.pocketid_url = f"http://localhost:{self.pocketid_port}"
+        self.data_name = "data" if instance == 1 else f"data-{instance}"
+        self.data = self.root / self.data_name
         self.jellyfin_data = self.data / f"jellyfin-{version}"
         self.pocketid_data = self.data / "pocket-id"
         self.credentials_file = self.data / "credentials.json"
@@ -125,7 +140,7 @@ def reset(lab):
         return
     if lab.data.is_symlink():
         raise LabError("Refusing to reset: the data folder is a symbolic link.")
-    if lab.data.resolve() != lab.root / "data":
+    if lab.data.resolve() != lab.root / lab.data_name:
         raise LabError("Refusing to reset: the data folder is not directly inside the lab folder.")
     if not (lab.data / MARKER).is_file():
         raise LabError(f"Refusing to reset: {lab.data} was not created by this script.")
@@ -319,18 +334,18 @@ def wait_until(description, check, seconds=120):
 
 def pocketid_api(lab, method, path, body=None):
     key = lab.credentials()["pocketId"]["apiKey"]
-    return http(method, f"{POCKETID_URL}/api{path}", body, {"X-API-Key": key})
+    return http(method, f"{lab.pocketid_url}/api{path}", body, {"X-API-Key": key})
 
 
-def jellyfin_api(method, path, body=None, token=None):
+def jellyfin_api(lab, method, path, body=None, token=None):
     header = 'MediaBrowser Client="PocketIdLab", Device="Lab", DeviceId="pocketid-lab", Version="1"'
     if token:
         header += f', Token="{token}"'
-    return http(method, JELLYFIN_URL + path, body, {"Authorization": header})
+    return http(method, lab.jellyfin_url + path, body, {"Authorization": header})
 
 
-def jellyfin_login(name, password):
-    return jellyfin_api("POST", "/Users/AuthenticateByName", {"Username": name, "Pw": password})
+def jellyfin_login(lab, name, password):
+    return jellyfin_api(lab, "POST", "/Users/AuthenticateByName", {"Username": name, "Pw": password})
 
 
 def admin_token(lab):
@@ -338,7 +353,7 @@ def admin_token(lab):
     if not credentials:
         raise LabError("Jellyfin has not been seeded. Run `seed` first.")
     admin = credentials["users"]["admin"]
-    return jellyfin_login(admin["name"], admin["password"])["AccessToken"]
+    return jellyfin_login(lab, admin["name"], admin["password"])["AccessToken"]
 
 
 # --------------------------------------------------------------------------------------- servers
@@ -381,18 +396,18 @@ def start_pocketid(lab):
     credentials = lab.credentials()
     if "pocketId" not in credentials:
         credentials["pocketId"] = {
-            "url": POCKETID_URL,
+            "url": lab.pocketid_url,
             "apiKey": secrets.token_urlsafe(32),
             "encryptionKey": secrets.token_urlsafe(32),
         }
         lab.save_credentials(credentials)
     folder = lab.pocketid_data
     environment = server_environment(folder / "home", {
-        "APP_URL": POCKETID_URL,
+        "APP_URL": lab.pocketid_url,
         "HOST": "127.0.0.1",
-        "PORT": str(POCKETID_PORT),
+        "PORT": str(lab.pocketid_port),
         "CLUSTER_ADDRESS": "127.0.0.1",
-        "CLUSTER_PORT": str(CLUSTER_PORT),
+        "CLUSTER_PORT": str(lab.cluster_port),
         "ENCRYPTION_KEY": credentials["pocketId"]["encryptionKey"],
         "STATIC_API_KEY": credentials["pocketId"]["apiKey"],
         "DISABLE_RATE_LIMITING": "true",
@@ -403,9 +418,9 @@ def start_pocketid(lab):
         "FIDO_CMDS_URL": "disabled",
     })
     # Pocket ID keeps its database and files relative to its working folder.
-    start_process(lab, "pocket-id", [lab.pocketid], POCKETID_PORT, environment, folder)
+    start_process(lab, "pocket-id", [lab.pocketid], lab.pocketid_port, environment, folder)
     wait_until("Pocket ID", lambda: running_pid(lab, "pocket-id") and
-               http("GET", f"{POCKETID_URL}/.well-known/openid-configuration"))
+               http("GET", f"{lab.pocketid_url}/.well-known/openid-configuration"))
     assert_loopback_only(lab, "pocket-id")
 
 
@@ -414,7 +429,7 @@ def start_jellyfin(lab):
     if not (folder / "config" / "network.xml").exists():
         (folder / "config").mkdir(parents=True, exist_ok=True)
         (folder / "config" / "network.xml").write_text(
-            NETWORK_XML.format(port=JELLYFIN_PORT), encoding="utf-8")
+            NETWORK_XML.format(port=lab.jellyfin_port), encoding="utf-8")
         (folder / "config" / "logging.json").write_text(json.dumps(LOGGING), encoding="utf-8")
     command = [
         lab.jellyfin, "--datadir", folder / "data", "--configdir", folder / "config",
@@ -422,9 +437,9 @@ def start_jellyfin(lab):
         "--webdir", lab.jellyfin.parent / "jellyfin-web", "--ffmpeg", lab.ffmpeg,
     ]
     environment = server_environment(folder / "home", {"DOTNET_EnableDiagnostics": "0"})
-    start_process(lab, "jellyfin", command, JELLYFIN_PORT, environment, folder)
+    start_process(lab, "jellyfin", command, lab.jellyfin_port, environment, folder)
     wait_until("Jellyfin", lambda: running_pid(lab, "jellyfin") and
-               http("GET", f"{JELLYFIN_URL}/health") == "Healthy")
+               http("GET", f"{lab.jellyfin_url}/health") == "Healthy")
     assert_loopback_only(lab, "jellyfin")
     credentials = lab.credentials()
     credentials["activeJellyfin"] = lab.version
@@ -495,32 +510,32 @@ def seed_jellyfin(lab):
         ("viewer", "lab-viewer"), ("local", "lab-local"))}
 
     # The same calls, in the same order, as the setup wizard. Reading the first user creates it.
-    jellyfin_api("POST", "/Startup/Configuration", {
+    jellyfin_api(lab, "POST", "/Startup/Configuration", {
         "ServerName": "Pocket ID lab", "UICulture": "en-US",
         "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"})
-    jellyfin_api("GET", "/Startup/User")
-    jellyfin_api("POST", "/Startup/User", {
+    jellyfin_api(lab, "GET", "/Startup/User")
+    jellyfin_api(lab, "POST", "/Startup/User", {
         "Name": users["admin"]["name"], "Password": users["admin"]["password"]})
-    jellyfin_api("POST", "/Startup/RemoteAccess", {"EnableRemoteAccess": True})
-    jellyfin_api("POST", "/Startup/Complete")
+    jellyfin_api(lab, "POST", "/Startup/RemoteAccess", {"EnableRemoteAccess": True})
+    jellyfin_api(lab, "POST", "/Startup/Complete")
 
-    login = jellyfin_login(users["admin"]["name"], users["admin"]["password"])
+    login = jellyfin_login(lab, users["admin"]["name"], users["admin"]["password"])
     token = login["AccessToken"]
     users["admin"]["id"] = login["User"]["Id"]
 
-    configuration = jellyfin_api("GET", "/System/Configuration", token=token)
+    configuration = jellyfin_api(lab, "GET", "/System/Configuration", token=token)
     configuration["PluginRepositories"] = []
     configuration["EnableSlowResponseWarning"] = True
     configuration["SlowResponseThresholdMs"] = 0
-    jellyfin_api("POST", "/System/Configuration", configuration, token)
+    jellyfin_api(lab, "POST", "/System/Configuration", configuration, token)
 
     for key in ("recovery", "viewer", "local"):
-        created = jellyfin_api("POST", "/Users/New", {
+        created = jellyfin_api(lab, "POST", "/Users/New", {
             "Name": users[key]["name"], "Password": users[key]["password"]}, token)
         users[key]["id"] = created["Id"]
         if key == "recovery":
             policy = {**created["Policy"], "IsAdministrator": True}
-            jellyfin_api("POST", f"/Users/{created['Id']}/Policy", policy, token)
+            jellyfin_api(lab, "POST", f"/Users/{created['Id']}/Policy", policy, token)
 
     media = make_media(lab)
     for name, kind, types in (("Movies", "movies", ["Movie"]),
@@ -533,18 +548,18 @@ def seed_jellyfin(lab):
             "PathInfos": [{"Path": str(media / name)}],
             "TypeOptions": [{"Type": t, "MetadataFetchers": [], "ImageFetchers": []} for t in types],
         }
-        jellyfin_api("POST", f"/Library/VirtualFolders?{query}", {"LibraryOptions": options}, token)
+        jellyfin_api(lab, "POST", f"/Library/VirtualFolders?{query}", {"LibraryOptions": options}, token)
     # One scan, queued after both are added. The scan that `refreshLibrary` asks for is skipped when
     # another is running, and then these libraries would stay empty.
-    jellyfin_api("POST", "/Library/Refresh", token=token)
+    jellyfin_api(lab, "POST", "/Library/Refresh", token=token)
 
     def library_is_scanned():
-        counts = jellyfin_api("GET", "/Items/Counts", token=token)
+        counts = jellyfin_api(lab, "GET", "/Items/Counts", token=token)
         return counts["MovieCount"] == 2 and counts["EpisodeCount"] == 1
 
     wait_until("the library scan", library_is_scanned)
     credentials = lab.credentials()
-    credentials.setdefault("jellyfin", {})[lab.version] = {"url": JELLYFIN_URL, "users": users}
+    credentials.setdefault("jellyfin", {})[lab.version] = {"url": lab.jellyfin_url, "users": users}
     lab.save_credentials(credentials)
     say("Seeded Jellyfin: 4 users, 2 movies, 1 episode.")
 
@@ -566,7 +581,7 @@ def seed_pocketid(lab):
         "userIds": [users["alice"], users["bob"]]})
     client = pocketid_api(lab, "POST", "/admin/clients", {
         "name": "Jellyfin lab", "callbackURLs": [
-            f"{JELLYFIN_URL}/PocketId/callback", f"{JELLYFIN_URL}{BASE_PATH}/PocketId/callback"],
+            f"{lab.jellyfin_url}/PocketId/callback", f"{lab.jellyfin_url}{BASE_PATH}/PocketId/callback"],
         "isPublic": False, "pkceEnabled": True, "skipConsent": True, "isGroupRestricted": True})
     pocketid_api(lab, "PUT", f"/admin/clients/{client['id']}/allowed-user-groups", {
         "userGroupIds": [group]})
@@ -586,6 +601,9 @@ def seed(lab):
 
 
 # ------------------------------------------------------------------------------ build and plugins
+
+
+DOTNET_LIMIT = 20 * 60
 
 
 def dotnet(lab, *arguments):
@@ -609,9 +627,13 @@ def dotnet(lab, *arguments):
         "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
         "UseSharedCompilation": "false",
         "POCKETID_LAB": str(lab.root),
+        "POCKETID_LAB_DATA": lab.data_name,
     }
-    result = subprocess.run(
-        [str(lab.dotnet), *arguments], cwd=str(REPO), env=environment, check=False)
+    try:
+        result = subprocess.run(
+            [str(lab.dotnet), *arguments], cwd=str(REPO), env=environment, check=False, timeout=DOTNET_LIMIT)
+    except subprocess.TimeoutExpired:
+        raise LabError(f"dotnet {arguments[0]} took more than {DOTNET_LIMIT // 60} minutes.") from None
     if result.returncode:
         raise LabError(f"dotnet {arguments[0]} failed with exit code {result.returncode}.")
 
@@ -655,9 +677,9 @@ def load_plugin(lab, archive=None):
 def set_up_plugin(lab):
     """Give the plugin its settings, as an administrator would."""
     client = lab.credentials()["pocketId"]["client"]
-    jellyfin_api("PUT", "/PocketId/admin/settings", {
-        "publicUrl": JELLYFIN_URL,
-        "issuerUrl": POCKETID_URL,
+    jellyfin_api(lab, "PUT", "/PocketId/admin/settings", {
+        "publicUrl": lab.jellyfin_url,
+        "issuerUrl": lab.pocketid_url,
         "clientId": client["id"],
         "clientSecret": client["secret"],
         "groupName": "jellyfin-users",
@@ -695,15 +717,15 @@ def health(lab):
         if not running_pid(lab, name):
             raise LabError(f"{name} is not running.")
         assert_loopback_only(lab, name)
-    if http("GET", f"{JELLYFIN_URL}/health") != "Healthy":
+    if http("GET", f"{lab.jellyfin_url}/health") != "Healthy":
         raise LabError("Jellyfin is not healthy.")
-    version = http("GET", f"{JELLYFIN_URL}/System/Info/Public")["Version"]
+    version = http("GET", f"{lab.jellyfin_url}/System/Info/Public")["Version"]
     if not version.startswith(lab.version + "."):
         raise LabError(f"Expected Jellyfin {lab.version}, found {version}.")
-    http("GET", f"{POCKETID_URL}/healthz")
+    http("GET", f"{lab.pocketid_url}/healthz")
 
     meta = package.read_meta()
-    plugins = jellyfin_api("GET", "/Plugins", token=admin_token(lab))
+    plugins = jellyfin_api(lab, "GET", "/Plugins", token=admin_token(lab))
     ours = [p for p in plugins if p["Id"].replace("-", "") == meta["guid"].replace("-", "")]
     if len(ours) != 1 or ours[0]["Status"] != "Active" or ours[0]["Version"] != meta["version"]:
         raise LabError(f"The plugin is not active in Jellyfin: {ours}")
@@ -746,9 +768,9 @@ def status(lab):
 # --------------------------------------------------------------------------------- one-shot runs
 
 
-def everything(lab):
+def everything(lab, archive=None):
     """Build, start two clean servers, load the plugin and check it. Leaves the servers running."""
-    archive = build(lab)  # First, so that a broken build does not cost the existing lab data.
+    archive = archive or build(lab)  # First, so that a broken build does not cost the existing lab data.
     stop(lab)
     reset(lab)
     start(lab)
@@ -777,13 +799,18 @@ def check_empty_rounds_fail(lab):
     raise LabError("A test round without tests passed.")
 
 
-def verify(lab):
-    """Run every test, including the assumption probes, from a clean lab. Always stops the servers."""
+def unit_tests(lab):
+    dotnet(lab, "test", str(TESTS / "Jellyfin.Plugin.PocketId.Tests"), "--no-build", "-c", "Release",
+           "--logger", "console;verbosity=detailed", *FAIL_WITHOUT_TESTS)
+
+
+def rounds(lab):
+    """Run every lab round on this instance, from clean data. Needs a finished build. Always stops the servers."""
     try:
-        subprocess.run([sys.executable, str(REPO / "scripts" / "test_scripts.py")], check=True)
-        everything(lab)
-        dotnet(lab, "test", str(TESTS / "Jellyfin.Plugin.PocketId.Tests"), "--no-build", "-c", "Release",
-               *FAIL_WITHOUT_TESTS)
+        archive = REPO / "artifacts" / f"pocketid_{package.read_meta()['version']}.zip"
+        if not archive.is_file():
+            raise LabError("Nothing is built. Run `build` first.")
+        everything(lab, archive)
         check_empty_rounds_fail(lab)
         lab_tests(lab, "Plugin")
         restart_jellyfin(lab)
@@ -797,14 +824,69 @@ def verify(lab):
         lab_tests(lab, "ProbeRemoved")
         lab_tests(lab, "Logs")
         health(lab)
-        say("VERIFIED")
     finally:
         stop(lab)
 
 
+PART_LIMIT = 45 * 60
+
+
+def run_parts(parts, serial=False):
+    """Run independent commands, at the same time unless told otherwise. Every part runs to its end,
+    also after another has failed, so that nothing is left half done. Fails if any part failed."""
+    results = {}
+
+    def run(name, command):
+        process = subprocess.Popen(
+            [str(part) for part in command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        # SIGINT and not SIGKILL: a part that takes too long still has to stop its servers.
+        limit = threading.Timer(PART_LIMIT, process.send_signal, [signal.SIGINT])
+        limit.daemon = True
+        limit.start()
+        try:
+            for line in process.stdout:
+                print(f"[{name}] {line.rstrip()}", flush=True)
+            results[name] = process.wait()
+        finally:
+            limit.cancel()
+
+    threads = [threading.Thread(target=run, args=part, name=part[0]) for part in parts.items()]
+    for thread in threads:
+        thread.start()
+        if serial:
+            thread.join()
+    for thread in threads:
+        thread.join()
+    failed = [name for name in parts if results.get(name) != 0]
+    for name in parts:
+        say(f"{'FAILED' if name in failed else 'passed'}  {name}")
+    if failed:
+        raise LabError(f"Failed: {', '.join(failed)}.")
+
+
+def verify(labs, serial=False):
+    """Build once, then run the script tests, the unit tests and the lab rounds of each Jellyfin version."""
+    for lab in labs:
+        stop(lab)
+    build(labs[0])
+    script = [sys.executable, REPO / "scripts" / "lab.py", "--lab", labs[0].root]
+    parts = {
+        "scripts": [sys.executable, REPO / "scripts" / "test_scripts.py", "-v"],
+        "unit": [*script, "unit-tests"],
+    }
+    for lab in labs:
+        parts[f"jellyfin {lab.version}"] = [
+            *script, "--jellyfin", lab.version, "--instance", str(lab.instance), "rounds"]
+    run_parts(parts, serial)
+    say("VERIFIED")
+
+
 COMMANDS = {
     "all": (everything, "build, reset, start, seed, load the plugin and check health"),
-    "verify": (verify, "`all`, then every test including the assumption probes, then stop"),
+    "verify": (verify, "build, then every test from a clean start; takes several versions"),
+    "rounds": (rounds, "the lab rounds of `verify` for one version, without building"),
+    "unit-tests": (unit_tests, "the unit tests, without building"),
     "start": (start, "start both servers"),
     "stop": (stop, "stop the servers this script started"),
     "status": (status, "show what is running"),
@@ -827,22 +909,35 @@ def main(argv=None):
     parser.add_argument("--lab", default=os.environ.get("POCKETID_LAB"),
                         help="lab folder (default: $POCKETID_LAB)")
     parser.add_argument("--jellyfin", default=os.environ.get("POCKETID_LAB_JELLYFIN", "12.0"),
-                        metavar="VERSION", help="Jellyfin version to run (default: 12.0)")
+                        metavar="VERSION", help="Jellyfin version to run (default: 12.0). "
+                        "`verify` takes several, such as 12.0,12.4, and runs them side by side")
+    parser.add_argument("--instance", type=int, default=1, metavar="N",
+                        help=f"which pair of servers, 1 to {MAX_INSTANCES} (default: 1). Each has its own "
+                        "ports and data folder")
+    parser.add_argument("--serial", action="store_true", help="make `verify` run one part after another")
     parser.add_argument("command", choices=[*COMMANDS, "dotnet"], metavar="command")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     try:
         if not options.lab:
             raise LabError("Set POCKETID_LAB or pass --lab. See docs/LAB.md.")
-        lab = Lab(options.lab, options.jellyfin)
+        versions = options.jellyfin.split(",") if options.command == "verify" else [options.jellyfin]
+        if len(set(versions)) != len(versions):
+            raise LabError("Name each Jellyfin version once.")
+        labs = [Lab(options.lab, version, options.instance + i) for i, version in enumerate(versions)]
+        lab = labs[0]
         if options.command == "dotnet":
             dotnet(lab, *options.arguments)
         elif options.arguments:
             raise LabError(f"Unexpected arguments: {options.arguments}")
+        elif options.command == "verify":
+            verify(labs, options.serial)
         else:
             COMMANDS[options.command][0](lab)
     except (LabError, package.PackageError) as error:
         sys.exit(f"[lab] error: {error}")
+    except KeyboardInterrupt:
+        sys.exit("[lab] interrupted")
     except subprocess.CalledProcessError as error:
         sys.exit(f"[lab] error: {Path(error.cmd[0]).name} failed with exit code {error.returncode}")
 

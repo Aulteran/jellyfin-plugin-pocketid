@@ -301,7 +301,7 @@ public class SignInTests(ITestOutputHelper output) : SignInTest(output)
     {
         // Jellyfin has the file open for writing.
         var file = new FileStream(
-            Path.Combine(Lab.Root, "data", "run", "jellyfin.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Path.Combine(Lab.Data, "run", "jellyfin.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = new StreamReader(file);
         return await reader.ReadToEndAsync();
     }
