@@ -361,14 +361,14 @@ public sealed class ScimProtocolTests : HostTest
     public async Task Nothing_personal_or_secret_is_logged()
     {
         using var pocketId = Host.NewSync();
-        Host.Jellyfin.Add("alice");
-        pocketId.Add(Alice with { Email = "private@example.com", LastName = "Lastname" });
+        Host.Jellyfin.Add("alice-who-waits");
+        pocketId.Add(Alice with { Username = "alice-who-waits", Email = "private@example.com", LastName = "Lastname" });
         pocketId.Add(new SyncUser("id-bob", "bob-the-builder"));
         await pocketId.SyncAsync();
         pocketId.Add(new SyncUser("id-bob", "bob-the-builder") { Disabled = true });
         await pocketId.SyncAsync();
         await pocketId.SendRawAsync(HttpMethod.Post, "Users", "{\"userName\":\"bob-the-builder\"}");
-        foreach (var secret in new[] { pocketId.Token, Secrets.Hash(pocketId.Token), "private@example.com", "Lastname", "bob-the-builder", "id-alice" })
+        foreach (var secret in new[] { pocketId.Token, Secrets.Hash(pocketId.Token), "private@example.com", "Lastname", "bob-the-builder", "alice-who-waits", "id-alice" })
         {
             Assert.DoesNotContain(secret, Host.Log.Text, StringComparison.Ordinal);
         }

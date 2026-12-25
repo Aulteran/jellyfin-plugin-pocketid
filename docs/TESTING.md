@@ -31,6 +31,8 @@ without a filter. `verify` runs the rounds in this order:
 | `BasePath` | Jellyfin is below `/lab-base` |
 | `Probe` | The probe plugin is loaded too |
 | `ProbeRemoved` | After `unload-probe` |
+| `Scim` | Pocket ID syncs to the plugin |
+| `ScimBeforeStop`, `ScimStopped`, `ScimAfterStop` | Accounts are changed by hand while Jellyfin runs without the plugin |
 | `Logs` | Last: searches Jellyfin's logs for every secret the earlier rounds saw |
 
 A round in which no test runs fails. `verify` proves that first, with a round that does not exist.
@@ -39,7 +41,7 @@ A round in which no test runs fails. `verify` proves that first, with a round th
 
 The lab sets Jellyfin to log the address of every request, and everything the plugin and its libraries
 say. The lab's test browser writes each code, state, nonce, cookie, ticket and access token to
-`data/run/secrets-seen.json`. The `Logs` round looks for them, for the client secret and for anything shaped like an
+`data/run/secrets-seen.json`, and the SCIM tests write their tokens there. The `Logs` round looks for them, for the client secret and for anything shaped like an
 ID token. It leaves out one line, which is Jellyfin's own: `Logging out access token ...`.
 
 ## Checked by hand
@@ -81,7 +83,13 @@ These are in `tests/Jellyfin.Plugin.PocketId.Tests/Support`.
 - **`FakeJellyfin`** creates accounts enabled and without a password, as Jellyfin does. `Before` and
   `After` can throw at any step, to test crashes.
 
+- **`FakePocketIdSync`** syncs as Pocket ID does and returns the changes it sent. An empty list means the
+  sync was quiet. `BeforeRequest` can restart the plugin or give up between any two requests.
+- **`TestClock`** can be moved forward. Waiting on it takes no time.
+
 In the lab tests, **`JellyfinBrowser`** does the same as `TestBrowser` at the real servers.
+**`ScimRecorder`** stands between Pocket ID and Jellyfin. It writes down every request with its answer, which is
+how the tests count what a sync sent, and it can lose answers.
 
 ## The probe plugin
 

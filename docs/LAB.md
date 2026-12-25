@@ -112,8 +112,14 @@ Two things differ from an ordinary Jellyfin. Remote access is on and localhost i
 request with `X-Forwarded-For: 203.0.113.7` counts as coming from there; Jellyfin still listens on
 localhost only. And it logs the address of every request.
 
-The seeded client has no SCIM or back-channel logout address yet, because the plugin does not have
-those endpoints yet.
+The plugin also knows the group's ID, which SCIM needs. The seeded client has no SCIM connection: the tests make
+one, with a new token, and remove it. To try it by hand:
+
+1. `POST /PocketId/admin/scim/token` at Jellyfin, as an administrator. The answer holds the token.
+2. In Pocket ID, open the client "Jellyfin lab" and enter `http://localhost:18096/PocketId/scim/v2` and the token
+   under SCIM. "Sync now" syncs at once.
+
+There is no back-channel logout address yet, because the plugin does not have that endpoint yet.
 
 ## Safety
 

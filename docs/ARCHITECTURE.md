@@ -2,9 +2,10 @@
 
 This is an unofficial plugin. It is not part of the Jellyfin or Pocket ID projects.
 
-**State now:** people can sign in with Pocket ID and accounts can be linked, in the lab. There is no
-login button, settings page, SCIM, logout or password control yet, so it is not ready for use. This
-page records what is built and what the later parts must respect.
+**State now:** in the lab, people can sign in with Pocket ID, accounts can be linked, and Pocket ID can
+create, disable and enable accounts over SCIM. There is no login button, settings page, logout or
+password control yet, so it is not ready for use. This page records what is built and what the later
+parts must respect.
 
 ## Repository
 
@@ -23,9 +24,9 @@ page records what is built and what the later parts must respect.
 |---|---|---|
 | `State/` | Settings, links, waiting accounts and session records in one file | Built |
 | `SignIn/` | OpenID Connect code flow with PKCE, state and nonce; linking one's own account | Built |
-| `Accounts/` | The only code that creates, links, enables or signs in to Jellyfin accounts | Built |
+| `Accounts/` | The only code that creates, links, enables, disables or signs in to Jellyfin accounts | Built |
 | `Admin/` | Endpoints for administrators | Built, without a page |
-| SCIM receiver | Accounts created, disabled and enabled from Pocket ID | Planned |
+| `Scim/` | Takes in people and groups from Pocket ID | Built |
 | Logout receiver | Ends Jellyfin sessions when Pocket ID says so | Planned |
 | Password control | An authentication provider that always refuses, and the setting that uses it | Planned |
 | Admin page | Setup, waiting accounts, warnings, login button | Planned |
@@ -48,6 +49,8 @@ plain text, because Jellyfin has no protected storage for plugins.
   It never starts empty. To repair it, stop Jellyfin, look at both files, and copy the backup over the
   file, or move both away to start again without links.
 - A new field needs a default, or a new `SchemaVersion` with a conversion. Unknown fields are damage.
+  Version 2 added SCIM. A file of version 1 is converted when it is read; an older plugin refuses a
+  file of version 2.
 - Settings are not in Jellyfin's plugin configuration. Its generic endpoint
   `/Plugins/{id}/Configuration` returns the whole configuration to administrators and accepts changes without checking
   them, and Jellyfin silently replaces a damaged file with defaults. So `PluginConfiguration` stays empty.
@@ -106,8 +109,8 @@ Jellyfin itself logs an access token when a session ends (`Logging out access to
 
 ## Accounts
 
-`AccountService` lets one change through at a time. SCIM and logout must go through it too, and set
-`Access` and `DisabledByPlugin` on the link.
+`AccountService` lets one change through at a time. Everything that changes an account or a link goes
+through it; logout must too.
 
 Jellyfin makes a new account enabled and without a password. So the plugin:
 
@@ -115,7 +118,7 @@ Jellyfin makes a new account enabled and without a password. So the plugin:
 2. creates the account under that name;
 3. in one write disables it and gives it a random password;
 4. saves the link;
-5. renames it, enables it and removes the `AccountSetup`.
+5. renames it, enables it if the person has access, and removes the `AccountSetup`.
 
 After a failure the account is disabled, and the next sign-in continues with it. If Jellyfin stopped
 between 2 and 3, the start of the plugin does step 3. Until then the account has a name nobody can guess.
@@ -126,11 +129,50 @@ between 2 and 3, the start of the plugin does step 3. Until then the account has
 | Jellyfin does not allow the username | The same. The name is not changed into another, which could be somebody else's |
 | The account was disabled by a person | Refused, and it stays disabled |
 | The account was disabled by the plugin | Enabled again |
-| An administrator deleted the linked account | The link is removed and a new account is made |
+| An administrator deleted the linked account | The link is removed and a new account is made, at the next sign-in or sync |
 | The issuer address changes | Everyone counts as a new person, so existing accounts must be linked again |
 
 An unfinished account that is not needed any more stays, disabled, for an administrator to delete:
 the plugin never deletes users.
+
+### Taking access away and giving it back
+
+`AccountService.Access.cs` does this. `Access` on the link says what Pocket ID last said:
+
+| `Access` | Means |
+|---|---|
+| `Unknown` | An administrator made the link, or created the account for a waiting person. Nothing is confirmed |
+| `Granted` | Pocket ID confirmed the person and the group, by a sign-in, by self-linking or by SCIM |
+| `Disabled` | In the group and disabled in Pocket ID |
+| `Removed` | Not in the group, or deleted in Pocket ID |
+
+**Closing** an account saves the intention first (`Closing`), then ends every session, disables the
+account, ends the sessions again and looks whether it stayed disabled. The second look is needed because
+Jellyfin saves the whole user when it notes their last activity, which can undo a change made
+meanwhile. The start of the plugin, and the start of every sync, finish what was cut off.
+
+A Jellyfin **administrator** is signed out everywhere and not disabled. `AdminKeptSince` is the
+warning for the admin page. They can still sign in with a password.
+
+**`DisabledByPlugin`** says whose decision the disabled account is. Only then may the plugin enable it:
+
+| What happens | Result when access is back |
+|---|---|
+| The plugin disabled the account | Enabled |
+| It was disabled by hand before | Stays disabled |
+| The plugin disabled it, someone enabled it and disabled it again | Stays disabled |
+| The plugin disabled it, someone changed other settings of the user | Enabled |
+| Someone enabled it while the person had no access | The next sync disables it, and then it is the plugin's again |
+
+Jellyfin 12.0 raises no event when an administrator changes a user's policy. So `UserEditFilter`, an MVC
+filter, runs after every action of Jellyfin's own `UserController` that changes something, and looks at the accounts
+the plugin disabled. While the plugin is not running, only Jellyfin's row version of the "disabled"
+setting is left as a trace: `DisabledVersion` remembers it. One change since then cannot have been
+"enabled and disabled". Two or more can, so then the account counts as disabled by hand and stays
+disabled, and the log says so. An administrator who only saved other settings twice in that time has
+to enable the account by hand.
+
+An answer from Pocket ID that is older than the loss of access (`AskedAt`) does not give it back.
 
 ### Linking one's own account
 
@@ -148,8 +190,11 @@ All below `/PocketId/admin`, only for Jellyfin administrators and API keys:
 | `GET settings`, `PUT settings` | Settings. The client secret is never returned; leave it out to keep it. The recovery administrator can be replaced, not removed |
 | `GET links`, `PUT links/{userId}`, `DELETE links/{userId}` | Links. `PUT` takes `{"subject": "<Pocket ID user ID>"}`. `DELETE` also ends the sessions started with the link |
 | `GET waiting` | People who wait |
-| `POST waiting/create` | Creates the account under another name: `{"subject", "username"}` |
-| `POST waiting/dismiss` | Forgets the person until they sign in again |
+| `POST waiting/create` | Creates the account under another name: `{"subject", "username"}`. It stays disabled until the person signs in or the next sync confirms them |
+| `POST waiting/dismiss` | Forgets the person until they sign in again or the next sync |
+| `GET warnings` | Administrators who lost access in Pocket ID and whose account is still enabled |
+| `GET scim` | Whether SCIM is on, the address for Pocket ID, the last contact, the last problem, and the groups Pocket ID sent |
+| `POST scim/token`, `DELETE scim/token` | Makes a token, shown only in this answer, or revokes it |
 
 To give a waiting person an existing account, use `PUT links/{userId}`.
 
@@ -158,6 +203,77 @@ To give a waiting person an existing account, use `PUT links/{userId}`.
 For each session the state holds the Pocket ID session (`sid`), the Jellyfin user and device, and the
 SHA-256 hash of the access token. Device IDs are not enough: a browser keeps its ID for later
 sessions. Records of ended sessions are removed at start and at each sign-in.
+
+## SCIM
+
+The addresses are below `/PocketId/scim/v2`: `Users` and `Groups` with `GET`, `POST`, and `GET`, `PUT` and `DELETE` by ID.
+There is no `PATCH`, filter or discovery, because Pocket ID 3.4.0 uses none; a filter gets a 400.
+
+### How Pocket ID syncs
+
+It reads all users and all groups. It then sends every user that is missing or different, **deletes every
+listed user it does not know**, and does the same with groups. It does this five minutes after a change, every
+hour, and on "Sync now". So:
+
+- The lists say what the plugin has really done. Whatever failed or was cut off looks different and is
+  sent again.
+- Nobody may be listed whom Pocket ID could wrongly delete.
+- A wrong list is worse than none. Damaged data, or any other failure, is a 5xx and never an empty
+  list. Everything that is stored was checked first, because Pocket ID stops syncing if it cannot read the list.
+
+### Who is listed
+
+Linked people of the current issuer whose access is `Granted` or `Disabled` and whose Jellyfin user
+exists. Never local accounts, people without access, people who wait, or people who were only linked by an
+administrator. Someone who signed in but was never sent is listed after one minute, with their ID as
+username. This differs from every real username, so Pocket ID sends the real data, or deletes them if they lost access
+meanwhile.
+
+### The group
+
+SCIM sends a group's ID and friendly name, but **not** its name, which is what ID tokens have. The
+friendly name is not unique. So the setting `scimGroupId` holds the ID, and without it SCIM gives
+nobody access. `GET /PocketId/admin/scim` lists the groups that came, to choose from.
+
+Users come before groups. `POST Users` therefore only stores the person. The account is created or enabled when the
+configured group arrives with them as a member. The list shows as members of this group whoever the plugin gave
+access to, not what was sent. So after a change of the setting, too, Pocket ID sees any difference.
+
+| What Pocket ID sends | What happens |
+|---|---|
+| New user | Stored, 201. If already known, 200 |
+| User with `active: false` | Account closed (`Disabled`) |
+| User with `active: true` | Account opened, if they were in the group all the time |
+| Configured group | Whoever left is closed (`Removed`), whoever is in it gets an account or access back |
+| Configured group, a member's username is taken | Everyone else is dealt with. That person waits, and the answer is 409, at every sync until an administrator decides |
+| Deleted user, or deleted configured group | Closed (`Removed`) |
+| Another group | Stored and returned, no effect |
+
+**The Pocket ID client should be restricted to exactly the configured group.** If it is open to other
+groups or to everyone, only members of the configured group get an account, but the others are never listed, so
+Pocket ID sends each of them again at every sync. That does no harm, but no sync is quiet. If the
+client is restricted and no group is allowed, Pocket ID deletes everyone, and all accounts are closed.
+If Pocket ID is set to leave groups out, nobody gets access and `GET scim` says `GroupsNotSent`.
+
+### The token
+
+- 256 random bits, shown once and stored as a SHA-256 hash. A new one replaces the old one. A new issuer in
+  the settings removes it, with everything the old Pocket ID sent.
+- `ScimTokenAttribute` checks it before anything of the request is read. No token, a wrong one and SCIM being
+  off all get the same 401.
+- A wrong token waits half a second, for up to 16 requests at a time. Nobody is locked out, and the right
+  token never waits.
+- One token is for one Pocket ID client. The plugin cannot tell two apart that use the same token. The
+  second one can give nobody access, because its group has another ID, but it deletes the people it does
+  not know. Their accounts are then closed until the next sync of the first one.
+
+### Limits
+
+- 16 KB per user, 4 MB per group (about 80,000 members), 1000 per page, at most 10 emails.
+- Pocket ID waits 30 seconds for each answer. All new accounts are created while it waits for the answer to
+  the group, at about SPEED. A larger first sync is reported as failed, goes on in Jellyfin, and is complete at
+  a later sync.
+- People who were never let in are forgotten 30 days after Pocket ID last sent them.
 
 ## Facts to build on
 

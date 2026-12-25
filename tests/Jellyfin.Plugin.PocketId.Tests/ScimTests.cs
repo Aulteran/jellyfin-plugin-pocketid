@@ -131,6 +131,19 @@ public sealed class ScimTests : HostTest
     }
 
     [Fact]
+    public async Task Deleting_the_group_closes_accounts_also_if_the_client_is_open_to_everyone()
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Allowed = null;
+        pocketId.Add(Alice);
+        await SyncAsync(pocketId);
+        pocketId.Groups.Clear();
+        pocketId.Add(Alice with { Groups = [] });
+        Assert.Equal(["DELETE Groups/group-family 204"], await pocketId.SyncAsync());
+        AssertClosed(User("alice").Id, AccessState.Removed);
+    }
+
+    [Fact]
     public async Task Users_without_groups_give_nobody_access_and_a_note()
     {
         using var pocketId = Host.NewSync();
@@ -437,6 +450,7 @@ public sealed class ScimTests : HostTest
     {
         var existing = Host.Jellyfin.Add("someone");
         await Host.Accounts.LinkAsync(Person("id-carol"), null, existing.Id, null);
+        Host.Clock.Advance(TimeSpan.FromHours(1));
         using var pocketId = Host.NewSync();
         pocketId.Add(Alice);
         await SyncAsync(pocketId);
@@ -502,6 +516,7 @@ public sealed class ScimTests : HostTest
         await Host.Accounts.SaveSettingsAsync(s => s! with { IssuerUrl = "https://id.example.org" });
         Assert.Equal(HttpStatusCode.Unauthorized, (await old.SendAsync(HttpMethod.Get, "Users", null)).Status);
 
+        Host.Clock.Advance(TimeSpan.FromHours(1));
         using var next = Host.NewSync();
         next.Add(Bob);
         await SyncAsync(next);
@@ -721,10 +736,34 @@ public sealed class ScimTests : HostTest
             }
         };
         pocketId.Add(Alice with { Groups = [] });
-        await SyncAsync(pocketId);
+        await pocketId.SyncAsync();
         AssertClosed(id, AccessState.Removed);
         Assert.Equal(0, Host.Jellyfin.TokenCount);
         Assert.Equal(2, times);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Someone_enabled_again_after_a_cut_off_change_gets_in_again(bool restart)
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        Host.Jellyfin.Before = _ => throw new IOException("failure");
+        pocketId.Add(Alice with { Disabled = true });
+        Assert.Equal(["PUT Users/id-alice 500"], await pocketId.SyncAsync());
+        Host.Jellyfin.Before = null;
+        if (restart)
+        {
+            await Host.RestartAsync();
+            AssertClosed(User("alice").Id, AccessState.Disabled);
+        }
+
+        // Pocket ID never got to say that they were disabled, and now has nothing new to say by itself.
+        pocketId.Add(Alice);
+        await SyncAsync(pocketId);
+        AssertOpen(User("alice").Id);
     }
 
     [Fact]

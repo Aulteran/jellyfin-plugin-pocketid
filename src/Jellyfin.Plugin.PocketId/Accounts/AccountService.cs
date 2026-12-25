@@ -219,8 +219,7 @@ public sealed partial class AccountService(
             await server.EndSessionAsync(session.UserId, session.TokenHash).ConfigureAwait(false);
         }
 
-        // If Pocket ID still sends the person, the next sync decides about them from the beginning.
-        store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person).WithoutScimUser(link.Person));
+        store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person));
         Log.Unlinked(logger, userId);
     });
 
@@ -281,11 +280,8 @@ public sealed partial class AccountService(
         store.Update(s => s with
         {
             Settings = settings,
-            Scim = s.Settings?.IssuerUrl != settings.IssuerUrl
-                // The token was given to the other Pocket ID, and what that one sent says nothing about this one.
-                ? ScimState.Empty
-                // Without any group known, Pocket ID sends all of them again, and the members are compared then.
-                : s.Settings?.ScimGroupId != settings.ScimGroupId ? s.Scim with { Groups = [] } : s.Scim,
+            // The token was given to the other Pocket ID, and what that one sent says nothing about this one.
+            Scim = s.Settings?.IssuerUrl == settings.IssuerUrl ? s.Scim : ScimState.Empty,
         });
         return Task.CompletedTask;
     });

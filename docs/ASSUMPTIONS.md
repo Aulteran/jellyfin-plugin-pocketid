@@ -112,6 +112,32 @@ Every request had `Authorization: Bearer <token>`. The user's `externalId` was t
 `POST /api/admin/scim/service-provider/{id}/sync` starts a sync and waits for it, so tests need not
 wait five minutes.
 
+Seen in Phase 3, with the plugin itself as the receiver:
+
+- Requests carry `Accept` and `Content-Type: application/scim+json`. Lists are asked for with
+  `?count=1000&startIndex=1`. A user and a group are
+
+  ```json
+  {"externalId":"USER-ID","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"NAME",
+   "name":{"givenName":"Person"},"displayName":"Person Example","active":true,
+   "emails":[{"value":"NAME@example.com","type":"work","primary":true}]}
+  {"externalId":"GROUP-ID","schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],
+   "displayName":"FRIENDLY NAME","members":[{"value":"USER-ID"}]}
+  ```
+
+- The group's `displayName` is its friendly name. Its name, which ID tokens hold, is not sent.
+- Someone disabled in Pocket ID is sent as `active: false` with the data from **our** list, so the list has
+  to return what was sent. Their Pocket ID session ends too.
+- A client restricted to no group at all makes Pocket ID delete every listed user.
+
+## Jellyfin's row version of the "disabled" setting
+
+Saving a user's policy (`POST /Users/{id}/Policy`) raises the row version of every permission by one, also
+of those that stay the same. The plugin's own way, `IUserManager.UpdateUserAsync`, raises it only for a
+permission that changes. Read in the source of 12.0 and 12.4, and shown by the `ScimAfterStop` round:
+enabled and disabled by hand while the plugin was away was told apart from one other change. This is not a public
+interface: check it with every new Jellyfin version.
+
 ## g. Back-channel logout to localhost
 
 Evidence: real logout tokens arrived as `application/x-www-form-urlencoded`, and their signatures
