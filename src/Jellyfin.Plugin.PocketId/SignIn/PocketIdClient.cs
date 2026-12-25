@@ -34,7 +34,9 @@ public sealed class PocketIdSignInException(SignInFailure failure, string reason
 /// <param name="State">What OidcClient needs to finish it.</param>
 /// <param name="Nonce">The nonce the ID token must repeat.</param>
 /// <param name="Settings">The settings it was started with.</param>
-public sealed record AuthorizationAttempt(AuthorizeState State, string Nonce, PocketIdSettings Settings);
+/// <param name="StartedAt">When.</param>
+public sealed record AuthorizationAttempt(
+    AuthorizeState State, string Nonce, PocketIdSettings Settings, DateTimeOffset StartedAt);
 
 /// <summary>Talks to Pocket ID: code flow with PKCE, state and nonce.</summary>
 public sealed class PocketIdClient : IDisposable
@@ -73,7 +75,7 @@ public sealed class PocketIdClient : IDisposable
         var state = await client.PrepareLoginAsync(new Parameters { { "nonce", nonce } }).ConfigureAwait(false);
         return state.IsError
             ? throw new PocketIdSignInException(SignInFailure.Unreachable, "authorization_request_failed")
-            : new AuthorizationAttempt(state, nonce, settings);
+            : new AuthorizationAttempt(state, nonce, settings, _time.GetUtcNow());
     }
 
     /// <summary>Exchanges the code and checks the ID token and the group.</summary>
@@ -139,8 +141,17 @@ public sealed class PocketIdClient : IDisposable
             session is { Length: > 0 and <= 255 } ? session : null)
         {
             AskedAt = askedAt,
+            StartedAt = attempt.StartedAt,
         };
     }
+
+    /// <summary>Makes a client with the limits for all requests to Pocket ID.</summary>
+    /// <returns>The client.</returns>
+    public HttpClient CreateHttpClient() => new(_handler, disposeHandler: false)
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+        MaxResponseContentBufferSize = 1024 * 1024,
+    };
 
     /// <inheritdoc />
     public void Dispose() => _handler.Dispose();
@@ -208,10 +219,6 @@ public sealed class PocketIdClient : IDisposable
         // It would let anyone make Pocket ID store a request without signing in.
         DisablePushedAuthorization = true,
         IdentityTokenValidator = new IdTokenValidator(),
-        HttpClientFactory = _ => new HttpClient(_handler, disposeHandler: false)
-        {
-            Timeout = TimeSpan.FromSeconds(10),
-            MaxResponseContentBufferSize = 1024 * 1024,
-        },
+        HttpClientFactory = _ => CreateHttpClient(),
     });
 }

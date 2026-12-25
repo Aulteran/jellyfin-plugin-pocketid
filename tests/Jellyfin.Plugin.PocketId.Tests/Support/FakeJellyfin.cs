@@ -1,5 +1,6 @@
 using System.Net;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Passwords;
 
 namespace Jellyfin.Plugin.PocketId.Tests.Support;
 
@@ -52,7 +53,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     public JellyfinUser Add(string name, bool admin = false, bool disabled = false, bool password = true)
     {
-        var user = new JellyfinUser(Guid.NewGuid(), name, admin, disabled, password, "default-provider");
+        var user = new JellyfinUser(Guid.NewGuid(), name, admin, disabled, password, RefusingAuthenticationProvider.JellyfinId);
         lock (_lock)
         {
             _users.Add(user.Id, user);
@@ -115,6 +116,22 @@ internal sealed class FakeJellyfin : IJellyfinServer
         lock (_lock)
         {
             return _tokens.TryGetValue(token, out var id) ? id : null;
+        }
+    }
+
+    public IReadOnlyList<JellyfinUser> GetUsers() => Users;
+
+    /// <summary>Does not count as a change of the "disabled" setting, as in the real one.</summary>
+    public Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword) =>
+        ChangeAsync($"{nameof(SetPasswordProviderAsync)} {Find(id)?.Name}", () => Set(
+            id, u => u with { PasswordProviderId = providerId, HasPassword = u.HasPassword || needsPassword }));
+
+    /// <summary>Changes a user in a way the plugin cannot see in <see cref="GetDisabledVersion"/>.</summary>
+    public void Set(Guid id, Func<JellyfinUser, JellyfinUser> change)
+    {
+        lock (_lock)
+        {
+            _users[id] = change(_users[id]);
         }
     }
 
@@ -185,6 +202,7 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     public Task EndSessionAsync(Guid userId, string tokenHash)
     {
+        Before?.Invoke(nameof(EndSessionAsync));
         lock (_lock)
         {
             foreach (var token in _tokens.Where(t => t.Value == userId && Secrets.Hash(t.Key) == tokenHash).ToList())

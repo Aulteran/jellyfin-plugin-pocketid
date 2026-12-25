@@ -60,8 +60,20 @@ internal static partial class Log
     [LoggerMessage(33, LogLevel.Error, "Could not finish taking access away from an account. It is tried again at the next sync")]
     public static partial void EnforceFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(34, LogLevel.Error, "Could not look at accounts after a change in Jellyfin")]
+    [LoggerMessage(34, LogLevel.Error, "Could not look at accounts before or after a change in Jellyfin")]
     public static partial void ObserveFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(35, LogLevel.Information, "Jellyfin user {UserId} was signed out everywhere, as Pocket ID asked")]
+    public static partial void SignedOutEverywhere(ILogger logger, Guid userId);
+
+    [LoggerMessage(36, LogLevel.Information, "Jellyfin user {UserId} signed out at Pocket ID, which ended {Count} session(s) here")]
+    public static partial void SignedOutSession(ILogger logger, Guid userId, int count);
+
+    [LoggerMessage(37, LogLevel.Warning, "A logout request was refused: {Reason}. More in the next minute are not logged")]
+    public static partial void LogoutRefused(ILogger logger, string reason);
+
+    [LoggerMessage(38, LogLevel.Error, "A logout request failed. Pocket ID will try again")]
+    public static partial void LogoutFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(40, LogLevel.Information, "A new SCIM token was made. An older one no longer works")]
     public static partial void ScimTokenCreated(ILogger logger);
@@ -77,4 +89,13 @@ internal static partial class Log
 
     [LoggerMessage(44, LogLevel.Error, "A SCIM request failed")]
     public static partial void ScimFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(50, LogLevel.Information, "The password setting was changed to {Mode}")]
+    public static partial void PasswordModeChanged(ILogger logger, PasswordMode mode);
+
+    [LoggerMessage(51, LogLevel.Error, "Could not make the password of Jellyfin user {UserId} fit the setting. It is tried again")]
+    public static partial void PasswordFailed(ILogger logger, Guid userId, Exception exception);
+
+    [LoggerMessage(52, LogLevel.Warning, "A change of the recovery administrator was stopped: while passwords are refused, only they can use one")]
+    public static partial void RecoveryAdminProtected(ILogger logger);
 }

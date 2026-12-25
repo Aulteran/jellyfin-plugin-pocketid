@@ -16,6 +16,12 @@ public sealed record PocketIdIdentity(PersonKey Person, string? Username, string
     /// does not give it back. Left out, it counts as old.
     /// </summary>
     public DateTimeOffset AskedAt { get; init; }
+
+    /// <summary>
+    /// Gets when the browser was sent to Pocket ID, by this server's clock. A logout since then stops the sign-in.
+    /// Left out, it counts as old.
+    /// </summary>
+    public DateTimeOffset StartedAt { get; init; }
 }
 
 /// <summary>Why the plugin did not do what was asked.</summary>
@@ -38,6 +44,9 @@ public enum AccountProblem
 
     /// <summary>The Jellyfin user is the recovery administrator.</summary>
     RecoveryAdmin,
+
+    /// <summary>Passwords can be refused only when there is a recovery administrator.</summary>
+    NoRecoveryAdmin,
 
     /// <summary>The user cannot be the recovery administrator.</summary>
     NotSuitableForRecovery,
@@ -79,6 +88,7 @@ public sealed partial class AccountService(
     /// <exception cref="AccountProblemException">The person cannot use an account now.</exception>
     public Task<Guid> PrepareSignInAsync(PocketIdIdentity identity) => LockedAsync(async () =>
     {
+        RequireNotSignedOut(identity);
         var person = identity.Person;
         var link = FindLink(person);
         if (link is { Access: AccessState.Removed or AccessState.Disabled } && link.AccessChangedAt >= identity.AskedAt)
@@ -110,6 +120,7 @@ public sealed partial class AccountService(
     /// <exception cref="SignInRefusedException">Jellyfin does not let the user in.</exception>
     public Task<NewSession> StartSessionAsync(PocketIdIdentity identity, Guid userId, ClientDevice device) => LockedAsync(async () =>
     {
+        RequireNotSignedOut(identity);
         if (store.Current.LinkOf(identity.Person) is not { Access: AccessState.Granted } link || link.UserId != userId)
         {
             throw new AccountProblemException(AccountProblem.AccessChanged);
@@ -166,14 +177,26 @@ public sealed partial class AccountService(
             : user;
     }
 
-    /// <summary>Links an existing Jellyfin account. Nothing about the account itself changes.</summary>
+    /// <summary>Links an existing Jellyfin account for an administrator. Nothing about the account itself changes.</summary>
     /// <param name="person">The person.</param>
-    /// <param name="username">Their Pocket ID username, if known.</param>
     /// <param name="userId">The Jellyfin user ID.</param>
-    /// <param name="proof">For self-linking, the session that must still exist; null when an administrator links.</param>
     /// <returns>A task.</returns>
     /// <exception cref="AccountProblemException">The two cannot be linked.</exception>
-    public Task LinkAsync(PersonKey person, string? username, Guid userId, string? proof) => LockedAsync(() =>
+    public Task LinkAsync(PersonKey person, Guid userId) => LockedAsync(() => Link(person, null, userId, null));
+
+    /// <summary>Links the account of someone who is signed in to it and has just signed in to Pocket ID too.</summary>
+    /// <param name="identity">The person.</param>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <param name="proof">The hash of the token of their Jellyfin session, which must still exist.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AccountProblemException">The two cannot be linked.</exception>
+    public Task LinkOwnAsync(PocketIdIdentity identity, Guid userId, string proof) => LockedAsync(() =>
+    {
+        RequireNotSignedOut(identity);
+        return Link(identity.Person, identity.Username, userId, proof);
+    });
+
+    private Task Link(PersonKey person, string? username, Guid userId, string? proof)
     {
         var user = RequireLinkable(userId);
         if (proof is not null && (user.IsDisabled || !server.SessionExists(userId, proof)))
@@ -196,7 +219,6 @@ public sealed partial class AccountService(
             LinkedAt = time.GetUtcNow(),
             Access = proof is null ? AccessState.Unknown : AccessState.Granted,
             AccessChangedAt = time.GetUtcNow(),
-            PreviousPasswordProviderId = user.PasswordProviderId,
         }));
         Log.Linked(logger, userId);
         if (setup?.UserId is { } abandoned)
@@ -205,7 +227,7 @@ public sealed partial class AccountService(
         }
 
         return Task.CompletedTask;
-    });
+    }
 
     /// <summary>Removes a link and ends the sessions that were started through it. The account stays as it is.</summary>
     /// <param name="userId">The Jellyfin user ID.</param>
@@ -265,33 +287,47 @@ public sealed partial class AccountService(
     /// <param name="create">Makes the settings from the stored ones.</param>
     /// <returns>A task.</returns>
     /// <exception cref="AccountProblemException">The user cannot be the recovery administrator.</exception>
-    public Task SaveSettingsAsync(Func<PocketIdSettings?, PocketIdSettings> create) => LockedAsync(() =>
+    public async Task SaveSettingsAsync(Func<PocketIdSettings?, PocketIdSettings> create)
     {
-        var settings = create(store.Current.Settings);
-        if (settings.RecoveryAdminId is { } id)
+        await LockedAsync(async () =>
         {
-            var user = server.Find(id);
-            if (user is not { IsAdministrator: true, IsDisabled: false, HasPassword: true } || store.Current.LinkOf(id) is not null)
+            var settings = create(store.Current.Settings);
+            if (settings.RecoveryAdminId is { } id)
             {
-                throw new AccountProblemException(AccountProblem.NotSuitableForRecovery);
-            }
-        }
+                if (!IsUsableForRecovery(id))
+                {
+                    throw new AccountProblemException(AccountProblem.NotSuitableForRecovery);
+                }
 
-        store.Update(s => s with
-        {
-            Settings = settings,
-            // The token was given to the other Pocket ID, and what that one sent says nothing about this one.
-            Scim = s.Settings?.IssuerUrl == settings.IssuerUrl ? s.Scim : ScimState.Empty,
-        });
-        return Task.CompletedTask;
-    });
+                // Before the old one's password is refused, so that there is always one that works.
+                await RestorePasswordAsync(id).ConfigureAwait(false);
+            }
+
+            store.Update(s => s with
+            {
+                Settings = settings,
+                // The token was given to the other Pocket ID, and what that one sent says nothing about this one.
+                Scim = s.Settings?.IssuerUrl == settings.IssuerUrl ? s.Scim : ScimState.Empty,
+            });
+        }).ConfigureAwait(false);
+        await ApplyPasswordsAsync().ConfigureAwait(false);
+    }
 
     /// <summary>
-    /// After a restart, finishes taking access away, closes accounts whose creation was cut off and forgets sessions
-    /// that ended.
+    /// After a restart, finishes taking access away and refusing or allowing passwords, closes accounts whose creation was
+    /// cut off and forgets sessions that ended.
     /// </summary>
     /// <returns>A task.</returns>
-    public Task RecoverAsync() => LockedAsync(async () =>
+    public async Task RecoverAsync()
+    {
+        await ApplyPasswordsAsync().ConfigureAwait(false);
+        await LockedAsync(TidyUpAsync).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => _gate.Dispose();
+
+    private async Task TidyUpAsync()
     {
         await EnforceAllAsync().ConfigureAwait(false);
         foreach (var setup in store.Current.Setups)
@@ -317,11 +353,7 @@ public sealed partial class AccountService(
         {
             store.Update(s => s with { Sessions = RemoveDead(s) });
         }
-
-    });
-
-    /// <inheritdoc />
-    public void Dispose() => _gate.Dispose();
+    }
 
     private ImmutableArray<LinkedSession> RemoveDead(PocketIdState state) =>
         state.Sessions.RemoveAll(s => !server.SessionExists(s.UserId, s.TokenHash));
@@ -368,7 +400,6 @@ public sealed partial class AccountService(
                 LinkedAt = time.GetUtcNow(),
                 CreatedByPlugin = true,
                 Access = access,
-                PreviousPasswordProviderId = user.PasswordProviderId,
             }));
         }
 
@@ -386,6 +417,8 @@ public sealed partial class AccountService(
             }
         }
 
+        // While it is still disabled. It has a password, but nobody may use one.
+        await ApplyPasswordAsync(user.Id).ConfigureAwait(false);
         var enable = access == AccessState.Granted;
         if (enable)
         {

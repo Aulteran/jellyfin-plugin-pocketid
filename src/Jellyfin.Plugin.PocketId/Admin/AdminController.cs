@@ -111,7 +111,7 @@ public sealed class AdminController(
             return Refuse(Refusal.BadRequest);
         }
 
-        await accounts.LinkAsync(person, null, userId, proof: null).ConfigureAwait(false);
+        await accounts.LinkAsync(person, userId).ConfigureAwait(false);
         return NoContent();
     });
 
@@ -176,18 +176,55 @@ public sealed class AdminController(
         return NoContent();
     });
 
-    /// <summary>Lists what an administrator should know about: Jellyfin administrators without access in Pocket ID.</summary>
+    /// <summary>Lists what an administrator should know about.</summary>
     /// <returns>The warnings.</returns>
     [HttpGet("warnings")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    public Task<IActionResult> GetWarnings() => RunAsync(() => Task.FromResult<IActionResult>(Ok(
-        store.Current.Links.Where(l => l.AdminKeptSince is not null).Select(l => new WarningEntry
+    public Task<IActionResult> GetWarnings() => RunAsync(() =>
+    {
+        var state = store.Current;
+        var warnings = state.Links.Where(l => l.AdminKeptSince is not null).Select(l => new WarningEntry
         {
             Kind = "administratorWithoutAccess",
             UserId = l.UserId,
             Username = l.Username,
-            Since = l.AdminKeptSince!.Value,
-        }))));
+            Since = l.AdminKeptSince,
+        });
+        if (state.Passwords.Mode != PasswordMode.Allow && state.Settings?.RecoveryAdminId is { } id && !accounts.IsUsableForRecovery(id))
+        {
+            warnings = warnings.Append(new WarningEntry { Kind = "recoveryAdministratorUnusable", UserId = id });
+        }
+
+        return Task.FromResult<IActionResult>(Ok(warnings
+            .Concat(accounts.FindPasswordsPending().Select(u => new WarningEntry { Kind = "passwordSettingPending", UserId = u }))
+            .Concat(accounts.FindPasswordsRefusedElsewhere()
+                .Select(u => new WarningEntry { Kind = "passwordRefusedOutsideSetting", UserId = u }))));
+    });
+
+    /// <summary>Says whose password is refused.</summary>
+    /// <returns>The setting.</returns>
+    [HttpGet("passwords")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetPasswords() => RunAsync(() => Task.FromResult<IActionResult>(Ok(DescribePasswords())));
+
+    /// <summary>Changes whose password is refused. The recovery administrator's never is.</summary>
+    /// <param name="body">The setting.</param>
+    /// <returns>The setting, with the accounts that could not be changed yet.</returns>
+    [HttpPut("passwords")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [RequestSizeLimit(262144)]
+    public Task<IActionResult> PutPasswords([FromBody] PasswordsRequest? body) => RunAsync(async () =>
+    {
+        // Only the names: Enum.Parse would take numbers and lists too.
+        var modes = Enum.GetValues<PasswordMode>().Where(m => m.ToString() == body?.Mode).ToList();
+        if (modes is not [var mode])
+        {
+            return Refuse(Refusal.BadRequest);
+        }
+
+        await accounts.SetPasswordsAsync(mode, body!.Selected).ConfigureAwait(false);
+        return Ok(DescribePasswords());
+    });
 
     /// <summary>Says how SCIM is doing, and which groups Pocket ID has sent.</summary>
     /// <returns>The state of SCIM.</returns>
@@ -248,6 +285,17 @@ public sealed class AdminController(
         {
             return Refuse(Refusal.From(exception)!);
         }
+    }
+
+    private PasswordsResponse DescribePasswords()
+    {
+        var passwords = store.Current.Passwords;
+        return new PasswordsResponse
+        {
+            Mode = passwords.Mode.ToString(),
+            Selected = passwords.Selected,
+            Pending = accounts.FindPasswordsPending(),
+        };
     }
 
     private PersonKey? FindPerson(string? subject) =>

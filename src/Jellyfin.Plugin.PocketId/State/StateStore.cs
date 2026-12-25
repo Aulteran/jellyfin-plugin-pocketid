@@ -120,18 +120,27 @@ public sealed class StateStore
     }
 
     /// <summary>
-    /// Version 1 had no SCIM. The file itself stays as it is until the next change, which also makes it
-    /// the backup.
+    /// Version 1 had no SCIM, and version 2 had no password setting. The file itself stays as it is until the next
+    /// change, which also makes it the backup.
     /// </summary>
-    private static byte[] UpgradeFrom1(byte[] content)
+    private static byte[] Upgrade(byte[] content, int version)
     {
         var root = JsonNode.Parse(content)!.AsObject();
-        root[nameof(PocketIdState.SchemaVersion)] = 2;
-        root.Add(nameof(PocketIdState.Scim), JsonSerializer.SerializeToNode(ScimState.Empty, Json));
+        root[nameof(PocketIdState.SchemaVersion)] = PocketIdState.CurrentSchemaVersion;
+        if (version == 1)
+        {
+            root.Add(nameof(PocketIdState.Scim), JsonSerializer.SerializeToNode(ScimState.Empty, Json));
+        }
+
+        root.Add(nameof(PocketIdState.Passwords), JsonSerializer.SerializeToNode(PasswordState.Empty, Json));
         foreach (var link in (root[nameof(PocketIdState.Links)] as JsonArray ?? []).OfType<JsonObject>())
         {
-            // It was always null: nothing wrote it.
-            link.Remove("ScimUser");
+            // Nothing used either. Unlinked accounts can be refused too, so the provider has its own record now.
+            link.Remove("PreviousPasswordProviderId");
+            if (version == 1)
+            {
+                link.Remove("ScimUser");
+            }
         }
 
         return JsonSerializer.SerializeToUtf8Bytes(root);
@@ -160,9 +169,9 @@ public sealed class StateStore
                     return StoreCondition.NewerVersion;
                 }
 
-                if (number == 1)
+                if (number < PocketIdState.CurrentSchemaVersion)
                 {
-                    content = UpgradeFrom1(content);
+                    content = Upgrade(content, number);
                 }
             }
 

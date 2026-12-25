@@ -65,6 +65,17 @@ public interface IJellyfinServer
     /// <returns>The user, or null.</returns>
     JellyfinUser? FindByName(string name);
 
+    /// <summary>Gets all users.</summary>
+    /// <returns>The users.</returns>
+    IReadOnlyList<JellyfinUser> GetUsers();
+
+    /// <summary>Changes who checks a user's password, and nothing else.</summary>
+    /// <param name="id">The user ID.</param>
+    /// <param name="providerId">The authentication provider.</param>
+    /// <param name="needsPassword">Whether to store a random password in the same step if there is none.</param>
+    /// <returns>A task.</returns>
+    Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword);
+
     /// <summary>Creates a user. Jellyfin makes it enabled and without a password.</summary>
     /// <param name="name">The username.</param>
     /// <returns>The user ID.</returns>

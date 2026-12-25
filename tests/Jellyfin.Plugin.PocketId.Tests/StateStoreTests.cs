@@ -41,7 +41,6 @@ public sealed class StateStoreTests : IDisposable
                     CreatedByPlugin = true,
                     Access = AccessState.Disabled,
                     DisabledByPlugin = true,
-                    PreviousPasswordProviderId = "provider",
                     AccessChangedAt = start,
                     DisabledVersion = 7,
                     Closing = true,
@@ -73,6 +72,12 @@ public sealed class StateStoreTests : IDisposable
                 LastContactAt = start,
                 LastFailure = new ScimFailure(ScimProblem.SomeoneWaits, start),
             },
+            Passwords = new PasswordState
+            {
+                Mode = PasswordMode.RefuseSelected,
+                Selected = [user, Guid.NewGuid()],
+                Refused = [new RefusedAccount { UserId = user, PreviousProviderId = "provider", HadNoPassword = true }],
+            },
         };
         _folder.OpenStore().Update(_ => state);
 
@@ -91,6 +96,41 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal(state.Scim.Groups[0], group with { Members = state.Scim.Groups[0].Members });
         Assert.Equal(
             state.Scim, loaded.Scim with { Users = state.Scim.Users, Groups = state.Scim.Groups });
+        Assert.Equal(state.Passwords.Mode, loaded.Passwords.Mode);
+        Assert.Equal(state.Passwords.Selected.AsEnumerable(), loaded.Passwords.Selected);
+        Assert.Equal(state.Passwords.Refused.AsEnumerable(), loaded.Passwords.Refused);
+    }
+
+    /// <summary>The file as version 2 wrote it, the last one before passwords could be refused.</summary>
+    [Fact]
+    public void The_file_of_version_2_is_taken_over_and_allows_every_password()
+    {
+        const string Old = """
+            {"SchemaVersion":2,
+             "Settings":{"PublicUrl":"https://example.com","IssuerUrl":"https://id.example.com","ClientId":"client",
+               "ClientSecret":"secret","GroupName":"family","RecoveryAdminId":"11111111-1111-1111-1111-111111111111","ScimGroupId":"group-1"},
+             "Links":[{"Person":{"Issuer":"https://id.example.com","Subject":"person-1"},"UserId":"22222222-2222-2222-2222-222222222222",
+               "Username":"alice","LinkedAt":"2026-01-02T03:04:05+00:00","CreatedByPlugin":true,"Access":"Removed",
+               "DisabledByPlugin":true,"PreviousPasswordProviderId":"provider","AccessChangedAt":"2026-01-02T03:04:05+00:00",
+               "DisabledVersion":7,"Closing":true,"AdminKeptSince":null}],
+             "Setups":[],"Waiting":[],"Sessions":[],
+             "Scim":{"TokenHash":"hash","TokenCreatedAt":"2026-01-02T03:04:05+00:00",
+               "Users":[{"Person":{"Issuer":"https://id.example.com","Subject":"person-1"},"Data":{"userName":"alice"},"Active":true,
+                 "InGroup":false,"SeenAt":"2026-01-02T03:04:05+00:00"}],
+               "Groups":[{"Id":"group-1","DisplayName":"Family","Members":[]}],"LastContactAt":null,"LastFailure":null}}
+            """;
+        File.WriteAllText(_folder.StateFile, Old);
+        var store = _folder.OpenStore();
+        Assert.Equal(StoreCondition.Ready, store.Condition);
+        Assert.Equal(PasswordMode.Allow, store.Current.Passwords.Mode);
+        Assert.Empty(store.Current.Passwords.Refused);
+        var link = Assert.Single(store.Current.Links);
+        Assert.Equal((AccessState.Removed, true, 7u, true), (link.Access, link.DisabledByPlugin, link.DisabledVersion!.Value, link.Closing));
+        Assert.Equal(("hash", "alice", "Family"), (store.Current.Scim.TokenHash, store.Current.Scim.Users[0].Username, store.Current.Scim.Groups[0].DisplayName));
+
+        store.Update(s => s);
+        Assert.Equal(Old, File.ReadAllText(_folder.StateFile + ".bak"));
+        Assert.Equal(PocketIdState.CurrentSchemaVersion, _folder.OpenStore().Current.SchemaVersion);
     }
 
     /// <summary>The file as version 1 of the plugin wrote it.</summary>
@@ -142,7 +182,10 @@ public sealed class StateStoreTests : IDisposable
     [InlineData("""{"SchemaVersion":1,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":null}""", StoreCondition.Damaged)]
     [InlineData("""{"SchemaVersion":2,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[]}""", StoreCondition.Damaged)]
     [InlineData("""{"SchemaVersion":2,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":null}}""", StoreCondition.Damaged)]
-    [InlineData("""{"SchemaVersion":3,"SomethingNew":true}""", StoreCondition.NewerVersion)]
+    [InlineData("""{"SchemaVersion":3,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]}}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":3,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"Allow","Selected":[],"Refused":null}}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":3,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"RefuseEveryone","Selected":[],"Refused":[]}}""", StoreCondition.Damaged)]
+    [InlineData("""{"SchemaVersion":4,"SomethingNew":true}""", StoreCondition.NewerVersion)]
     public void A_file_that_cannot_be_trusted_stops_everything_and_stays_as_it_is(string content, StoreCondition condition)
     {
         File.WriteAllText(_folder.StateFile, content);
@@ -233,6 +276,30 @@ public sealed class StateStoreTests : IDisposable
     }
 
     [Fact]
+    public void Rules_about_passwords_are_kept()
+    {
+        var store = _folder.OpenStore();
+        var recovery = Guid.NewGuid();
+        var refuse = PasswordState.Empty with { Mode = PasswordMode.RefuseEveryone };
+        Assert.Throws<InvalidOperationException>(() => store.Update(s => s with { Passwords = refuse }));
+        store.Update(s => s with
+        {
+            Passwords = refuse,
+            Settings = new PocketIdSettings
+            {
+                PublicUrl = "https://example.com", IssuerUrl = "https://id.example.com", ClientId = "client", ClientSecret = "secret",
+                GroupName = "family", RecoveryAdminId = recovery,
+            },
+        });
+        Assert.Throws<InvalidOperationException>(() => store.Update(s => s.WithRefused(Refused(recovery))));
+        Assert.Throws<InvalidOperationException>(() => store.Update(s => s.WithLink(Link("one", recovery))));
+        Assert.Throws<InvalidOperationException>(() => store.Update(s => s with { Settings = s.Settings! with { RecoveryAdminId = null } }));
+        var other = Refused(Guid.NewGuid());
+        Assert.Throws<InvalidOperationException>(() => store.Update(s => s with { Passwords = refuse with { Refused = [other, other] } }));
+        Assert.Empty(store.Current.Passwords.Refused);
+    }
+
+    [Fact]
     public void A_file_with_one_user_linked_twice_is_damaged()
     {
         var user = Guid.NewGuid();
@@ -251,6 +318,8 @@ public sealed class StateStoreTests : IDisposable
 
     private static AccountSetup Setup(string name, string person = "person") =>
         new() { Person = new PersonKey("https://id.example.com", person), SetupName = name };
+
+    private static RefusedAccount Refused(Guid user) => new() { UserId = user, PreviousProviderId = "provider", HadNoPassword = false };
 
     private static AccountLink Link(string person, Guid user) =>
         new() { Person = new PersonKey("https://id.example.com", person), UserId = user, LinkedAt = DateTimeOffset.UnixEpoch };

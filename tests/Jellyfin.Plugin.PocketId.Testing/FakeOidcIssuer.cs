@@ -26,6 +26,7 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
     private string _algorithm = SecurityAlgorithms.RsaSha256;
     private string _keyId = NewId();
     private int _discoveryRequests;
+    private int _keyRequests;
 
     private FakeOidcIssuer(WebApplication app) => _app = app;
 
@@ -58,6 +59,12 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
 
     /// <summary>Gets the number of times the discovery document was asked for.</summary>
     public int DiscoveryRequests => _discoveryRequests;
+
+    /// <summary>Gets the number of times the keys were asked for.</summary>
+    public int KeyRequests => _keyRequests;
+
+    /// <summary>Gets or sets a value indicating whether every request gets an error.</summary>
+    public bool IsDown { get; set; }
 
     /// <summary>Gets the ID tokens that were handed out.</summary>
     public ConcurrentQueue<string> IdTokens { get; } = new();
@@ -153,24 +160,50 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
     }
 
     /// <summary>Creates a back-channel logout token like Pocket ID's.</summary>
-    /// <param name="sessionId">The Pocket ID session that ended, or null when all access was removed.</param>
+    /// <param name="sessionId">The Pocket ID session that ended, or null when all of the person's did.</param>
     /// <param name="flaw">What should be wrong with it.</param>
-    /// <param name="withEvent">Whether to include the claim that marks it as a logout token.</param>
+    /// <param name="change">Changes the claims before they are signed. Null removes a claim.</param>
     /// <returns>The compact token.</returns>
-    public string CreateLogoutToken(string? sessionId = null, TokenFlaw flaw = TokenFlaw.None, bool withEvent = true)
+    public string CreateLogoutToken(
+        string? sessionId = null, TokenFlaw flaw = TokenFlaw.None, Action<Dictionary<string, object?>>? change = null)
     {
-        var claims = new Dictionary<string, object> { ["jti"] = NewId() };
-        if (withEvent)
+        var issued = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (flaw == TokenFlaw.Expired ? 3600 : 0);
+        var claims = new Dictionary<string, object?>
         {
-            claims["events"] = new Dictionary<string, object> { [LogoutEvent] = new Dictionary<string, object>() };
-        }
-
+            ["aud"] = new[] { ClientId },
+            ["events"] = new Dictionary<string, object> { [LogoutEvent] = new Dictionary<string, object>() },
+            ["exp"] = issued + 120,
+            ["iat"] = issued,
+            ["iss"] = Issuer,
+            ["jti"] = Guid.NewGuid().ToString(),
+            ["sub"] = Subject,
+        };
         if (sessionId is not null)
         {
             claims["sid"] = sessionId;
         }
 
-        return CreateToken("logout+jwt", claims, TimeSpan.FromMinutes(2), flaw);
+        switch (flaw)
+        {
+            case TokenFlaw.WrongIssuer:
+                claims["iss"] = "http://localhost:1/other-issuer";
+                break;
+            case TokenFlaw.WrongAudience:
+                claims["aud"] = "other-client";
+                break;
+            case TokenFlaw.SeveralAudiences:
+                claims["aud"] = new[] { ClientId, "other-client" };
+                break;
+            case TokenFlaw.MissingSubject:
+                claims["sub"] = null;
+                break;
+            case TokenFlaw.MissingExpiry:
+                claims["exp"] = null;
+                break;
+        }
+
+        change?.Invoke(claims);
+        return Sign("logout+jwt", claims.Where(c => c.Value is not null).ToDictionary(c => c.Key, c => c.Value), flaw);
     }
 
     /// <inheritdoc />
@@ -197,7 +230,31 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
             claims["sub"] = Subject;
         }
 
-        var issued = flaw == TokenFlaw.Expired ? DateTime.UtcNow.AddHours(-1) - lifetime : DateTime.UtcNow;
+        if (flaw == TokenFlaw.OtherAuthorizedParty)
+        {
+            claims["azp"] = "other-client";
+        }
+
+        var issued = DateTimeOffset.UtcNow - (flaw == TokenFlaw.Expired ? TimeSpan.FromHours(1) + lifetime : TimeSpan.Zero);
+        var content = claims.ToDictionary(c => c.Key, c => (object?)c.Value);
+        content["iss"] = flaw == TokenFlaw.WrongIssuer ? "http://localhost:1/other-issuer" : Issuer;
+        content["aud"] = flaw switch
+        {
+            TokenFlaw.WrongAudience => "other-client",
+            TokenFlaw.SeveralAudiences => new[] { ClientId, "other-client" },
+            _ => ClientId,
+        };
+        content["iat"] = content["nbf"] = issued.ToUnixTimeSeconds();
+        if (flaw != TokenFlaw.MissingExpiry)
+        {
+            content["exp"] = (issued + lifetime).ToUnixTimeSeconds();
+        }
+
+        return Sign(type, content, flaw);
+    }
+
+    private string Sign(string type, Dictionary<string, object?> claims, TokenFlaw flaw)
+    {
         using var strangerKey = NewKey();
         SecurityKey key = (flaw == TokenFlaw.WrongSignature ? strangerKey : _key) switch
         {
@@ -213,31 +270,20 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
             algorithm = SecurityAlgorithms.HmacSha256;
         }
 
-        key.KeyId = _keyId;
+        key.KeyId = flaw switch
+        {
+            TokenFlaw.UnknownKey => NewId(),
+            TokenFlaw.NoKeyId => null,
+            _ => _keyId,
+        };
         // The default factory would cache the key after it has been disposed.
         key.CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false };
-        if (flaw == TokenFlaw.OtherAuthorizedParty)
-        {
-            claims["azp"] = "other-client";
-        }
-
-        var descriptor = new SecurityTokenDescriptor
-        {
-            TokenType = flaw == TokenFlaw.WrongType ? "other+jwt" : type,
-            Issuer = flaw == TokenFlaw.WrongIssuer ? "http://localhost:1/other-issuer" : Issuer,
-            IssuedAt = issued,
-            NotBefore = issued,
-            Expires = flaw == TokenFlaw.MissingExpiry ? null : issued + lifetime,
-            Claims = claims,
-            SigningCredentials = flaw == TokenFlaw.NoSignature ? null : new SigningCredentials(key, algorithm),
-        };
-        descriptor.Audiences.Add(flaw == TokenFlaw.WrongAudience ? "other-client" : ClientId);
-        if (flaw == TokenFlaw.SeveralAudiences)
-        {
-            descriptor.Audiences.Add("other-client");
-        }
-
-        var token = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(descriptor);
+        var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
+        var header = new Dictionary<string, object> { ["typ"] = flaw == TokenFlaw.WrongType ? "other+jwt" : type };
+        var payload = System.Text.Json.JsonSerializer.Serialize(claims);
+        var token = flaw == TokenFlaw.NoSignature
+            ? $"{Base64UrlEncoder.Encode($$"""{"alg":"none","typ":"{{type}}","kid":"{{_keyId}}"}""")}.{Base64UrlEncoder.Encode(payload)}."
+            : handler.CreateToken(payload, new SigningCredentials(key, algorithm), header);
         var parts = token.Split('.');
         if (flaw == TokenFlaw.UnsupportedAlgorithm)
         {
@@ -254,8 +300,22 @@ public sealed class FakeOidcIssuer : IAsyncDisposable
 
     private void MapEndpoints()
     {
+        _app.Use((context, next) =>
+        {
+            if (!IsDown)
+            {
+                return next(context);
+            }
+
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            return Task.CompletedTask;
+        });
         _app.MapGet("/.well-known/openid-configuration", () => Discovery());
-        _app.MapGet("/jwks", () => Results.Text(Jwks, "application/json"));
+        _app.MapGet("/jwks", () =>
+        {
+            Interlocked.Increment(ref _keyRequests);
+            return Results.Text(Jwks, "application/json");
+        });
         _app.MapGet("/authorize", Authorize);
         _app.MapPost("/token", ExchangeCodeAsync);
     }

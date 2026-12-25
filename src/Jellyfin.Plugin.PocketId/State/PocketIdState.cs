@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.PocketId.State;
 public sealed record PocketIdState
 {
     /// <summary>The only file format this version reads and writes.</summary>
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     /// <summary>Gets the state before anything has been set up.</summary>
     public static PocketIdState Empty { get; } = new()
@@ -18,6 +18,7 @@ public sealed record PocketIdState
         Waiting = [],
         Sessions = [],
         Scim = ScimState.Empty,
+        Passwords = PasswordState.Empty,
     };
 
     /// <summary>Gets the file format.</summary>
@@ -40,6 +41,9 @@ public sealed record PocketIdState
 
     /// <summary>Gets what Pocket ID sent over SCIM.</summary>
     public required ScimState Scim { get; init; }
+
+    /// <summary>Gets who may use a Jellyfin password.</summary>
+    public required PasswordState Passwords { get; init; }
 
     /// <summary>Finds the link of a person.</summary>
     /// <param name="person">The person.</param>
@@ -113,6 +117,35 @@ public sealed record PocketIdState
         this with { Scim = Scim with { Users = Scim.Users.RemoveAll(u => u.Person == person) } };
 
     /// <summary>
+    /// Says whether an account's password has to be refused. The recovery administrator's never is, whatever else
+    /// is stored.
+    /// </summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <returns>Whether to refuse it.</returns>
+    public bool RefusesPasswordOf(Guid userId) => userId != Settings?.RecoveryAdminId && Passwords.Mode switch
+    {
+        PasswordMode.Allow => false,
+        PasswordMode.RefuseSelected => Passwords.Selected.Contains(userId),
+        _ => true,
+    };
+
+    /// <summary>Adds or replaces what an account had before its password was refused.</summary>
+    /// <param name="account">The record.</param>
+    /// <returns>The new state.</returns>
+    public PocketIdState WithRefused(RefusedAccount account) => this with
+    {
+        Passwords = Passwords with { Refused = Passwords.Refused.RemoveAll(r => r.UserId == account.UserId).Add(account) },
+    };
+
+    /// <summary>Forgets what an account had before.</summary>
+    /// <param name="userId">The Jellyfin user ID.</param>
+    /// <returns>The new state.</returns>
+    public PocketIdState WithoutRefused(Guid userId) => this with
+    {
+        Passwords = Passwords with { Refused = Passwords.Refused.RemoveAll(r => r.UserId == userId) },
+    };
+
+    /// <summary>
     /// Records that Pocket ID has just confirmed a person's access in an ID token. Without this, SCIM
     /// would answer Pocket ID with something older, and Pocket ID would not notice the difference.
     /// </summary>
@@ -154,8 +187,18 @@ public sealed record PocketIdState
             return "the SCIM data is inconsistent";
         }
 
-        return Settings?.RecoveryAdminId is { } recovery && LinkOf(recovery) is not null
-            ? "the recovery administrator is linked"
+        if (Passwords.Refused.DistinctBy(r => r.UserId).Count() != Passwords.Refused.Length)
+        {
+            return "an account's password is refused twice";
+        }
+
+        if (Settings?.RecoveryAdminId is not { } recovery)
+        {
+            return Passwords.Mode == PasswordMode.Allow ? null : "passwords are refused without a recovery administrator";
+        }
+
+        return LinkOf(recovery) is not null ? "the recovery administrator is linked"
+            : Passwords.RecordOf(recovery) is not null ? "the recovery administrator's password is refused"
             : null;
     }
 }
@@ -215,9 +258,6 @@ public sealed record AccountLink
 
     /// <summary>Gets a value indicating whether the plugin, and not a person, disabled the account.</summary>
     public bool DisabledByPlugin { get; init; }
-
-    /// <summary>Gets the authentication provider the account had when it was linked.</summary>
-    public string? PreviousPasswordProviderId { get; init; }
 
     /// <summary>Gets when <see cref="Access"/> last changed, by this server's clock.</summary>
     public DateTimeOffset? AccessChangedAt { get; init; }

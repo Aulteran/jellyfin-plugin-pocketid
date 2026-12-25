@@ -18,6 +18,8 @@ public sealed class AdminTests : HostTest
         { "POST", "waiting/create" },
         { "POST", "waiting/dismiss" },
         { "GET", "warnings" },
+        { "GET", "passwords" },
+        { "PUT", "passwords" },
         { "GET", "scim" },
         { "POST", "scim/token" },
         { "DELETE", "scim/token" },

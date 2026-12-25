@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using MediaBrowser.Model.Users;
 
 namespace Jellyfin.Plugin.PocketId.Tests.Support;
 
@@ -20,6 +21,22 @@ public abstract class HostTest : IAsyncLifetime
     {
         Browser.Dispose();
         await Host.DisposeAsync();
+    }
+
+    /// <summary>Saves a user's settings as an administrator does on Jellyfin's page, which always sends all of them.</summary>
+    private protected async Task<HttpStatusCode> SavePolicyAsync(Guid id, Action<UserPolicy> change)
+    {
+        var user = Host.Jellyfin.Find(id)!;
+        var policy = new UserPolicy
+        {
+            IsAdministrator = user.IsAdministrator,
+            IsDisabled = user.IsDisabled,
+            AuthenticationProviderId = user.PasswordProviderId,
+            PasswordResetProviderId = "reset-provider",
+        };
+        change(policy);
+        using var response = await Browser.SendAsync(HttpMethod.Post, $"/Users/{id}/Policy", policy, null);
+        return response.StatusCode;
     }
 
     /// <summary>Checks a refusal in JSON or on a page, and that the page tells no more than it should.</summary>

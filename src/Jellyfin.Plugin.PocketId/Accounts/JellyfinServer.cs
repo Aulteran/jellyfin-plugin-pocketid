@@ -36,6 +36,22 @@ public sealed class JellyfinServer(
     public JellyfinUser? FindByName(string name) => Describe(users.GetUserByName(name));
 
     /// <inheritdoc />
+    public IReadOnlyList<JellyfinUser> GetUsers() => [.. users.GetUsers().Select(u => Describe(u)!)];
+
+    /// <inheritdoc />
+    public Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword)
+    {
+        var user = Require(id);
+        user.AuthenticationProviderId = providerId;
+        if (needsPassword && string.IsNullOrEmpty(user.Password))
+        {
+            user.Password = crypto.CreatePasswordHash(Secrets.New()).ToString();
+        }
+
+        return users.UpdateUserAsync(user);
+    }
+
+    /// <inheritdoc />
     public async Task<Guid> CreateAsync(string name) => (await users.CreateUserAsync(name).ConfigureAwait(false)).Id;
 
     /// <inheritdoc />

@@ -161,13 +161,41 @@ public sealed class WarningEntry
     [JsonPropertyName("userId")]
     public required Guid UserId { get; init; }
 
-    /// <summary>Gets the last known Pocket ID username.</summary>
+    /// <summary>Gets the last known Pocket ID username, if it is about a link.</summary>
     [JsonPropertyName("username")]
-    public required string? Username { get; init; }
+    public string? Username { get; init; }
 
-    /// <summary>Gets since when.</summary>
+    /// <summary>Gets since when, if that is known.</summary>
     [JsonPropertyName("since")]
-    public required DateTimeOffset Since { get; init; }
+    public DateTimeOffset? Since { get; init; }
+}
+
+/// <summary>Whose password is to be refused.</summary>
+public sealed class PasswordsRequest
+{
+    /// <summary>Gets the mode: Allow, RefuseSelected or RefuseEveryone.</summary>
+    [JsonPropertyName("mode")]
+    public string? Mode { get; init; }
+
+    /// <summary>Gets the Jellyfin user IDs for RefuseSelected, or null to keep the stored ones.</summary>
+    [JsonPropertyName("selected")]
+    public IReadOnlyList<Guid>? Selected { get; init; }
+}
+
+/// <summary>Whose password is refused.</summary>
+public sealed class PasswordsResponse
+{
+    /// <summary>Gets the mode.</summary>
+    [JsonPropertyName("mode")]
+    public required string Mode { get; init; }
+
+    /// <summary>Gets the Jellyfin user IDs for RefuseSelected. They are kept in the other modes.</summary>
+    [JsonPropertyName("selected")]
+    public required IReadOnlyList<Guid> Selected { get; init; }
+
+    /// <summary>Gets the accounts that could not be changed yet. It is tried again.</summary>
+    [JsonPropertyName("pending")]
+    public required IReadOnlyList<Guid> Pending { get; init; }
 }
 
 /// <summary>How SCIM is doing.</summary>

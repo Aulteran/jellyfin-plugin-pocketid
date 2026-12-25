@@ -118,7 +118,7 @@ public sealed class FakeOidcIssuerTests : IAsyncLifetime, IDisposable
     {
         Assert.False(new JsonWebToken(_issuer.CreateIdToken(flaw: TokenFlaw.MissingSubject)).TryGetClaim("sub", out _));
         Assert.False(new JsonWebToken(_issuer.CreateLogoutToken()).TryGetClaim("sid", out _));
-        Assert.False(new JsonWebToken(_issuer.CreateLogoutToken(withEvent: false)).TryGetClaim("events", out _));
+        Assert.False(new JsonWebToken(_issuer.CreateLogoutToken(change: c => c["events"] = null)).TryGetClaim("events", out _));
     }
 
     private Task<TokenValidationResult> ValidateLogoutAsync(string token) =>

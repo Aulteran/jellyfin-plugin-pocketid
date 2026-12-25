@@ -214,6 +214,8 @@ public sealed class ScimService(
             RecordFailure(found);
         }
 
+        // Not a matter of SCIM: this is only a good moment to try again what failed.
+        await accounts.ApplyPasswordsAsync().ConfigureAwait(false);
         if (!await accounts.EnforceAsync().ConfigureAwait(false))
         {
             RecordFailure(ScimProblem.Failed);

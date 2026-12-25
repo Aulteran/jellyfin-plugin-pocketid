@@ -109,8 +109,7 @@ public sealed class SignInController(
         BrowserCookies.Delete(Response, settings, BrowserCookies.SignIn);
         if (ticket.Link is { } link)
         {
-            await accounts.LinkAsync(ticket.Identity.Person, ticket.Identity.Username, link.UserId, link.TokenHash)
-                .ConfigureAwait(false);
+            await accounts.LinkOwnAsync(ticket.Identity, link.UserId, link.TokenHash).ConfigureAwait(false);
             return Ok(new CompleteResponse { ReturnUrl = ticket.ReturnUrl });
         }
 

@@ -56,4 +56,10 @@ public enum TokenFlaw
 
     /// <summary>The token response has no ID token.</summary>
     NoIdToken,
+
+    /// <summary>The header names a key that is not published (logout tokens only).</summary>
+    UnknownKey,
+
+    /// <summary>The header does not name the key (logout tokens only).</summary>
+    NoKeyId,
 }

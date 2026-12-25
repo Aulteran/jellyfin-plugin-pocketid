@@ -38,6 +38,10 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
     public static readonly Refusal BadRequest = new(
         400, "bad_request", "Not understood", "The request is incomplete.");
 
+    /// <summary>A change in Jellyfin would leave nobody who can use a password.</summary>
+    public static readonly Refusal RecoveryAdminNeeded = new(
+        409, "recovery_admin_needed", "Not possible", "This user is the recovery administrator, the only one who can use a password now. Choose another one, or allow passwords, first.");
+
     /// <summary>Explains an exception.</summary>
     /// <param name="exception">The exception.</param>
     /// <returns>The refusal, or null if it is not an expected one.</returns>
@@ -81,8 +85,10 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
             409, "person_already_linked", "Already linked", "This Pocket ID account is already linked to a Jellyfin account."),
         AccountProblem.RecoveryAdmin => new(
             409, "recovery_admin", "Not possible", "The recovery administrator cannot be linked."),
+        AccountProblem.NoRecoveryAdmin => new(
+            409, "no_recovery_admin", "Not possible", "Choose a recovery administrator first. Otherwise nobody could sign in if Pocket ID stopped working."),
         AccountProblem.NotSuitableForRecovery => new(
-            400, "not_suitable_for_recovery", "Not possible", "The recovery administrator must be an enabled Jellyfin administrator with a password and without a link."),
+            400, "not_suitable_for_recovery", "Not possible", "The recovery administrator must be an enabled Jellyfin administrator with a Jellyfin password and without a link."),
         AccountProblem.NotFound => new(
             404, "not_found", "Not found", "There is no such entry."),
         AccountProblem.UsernameNotUsable => new(

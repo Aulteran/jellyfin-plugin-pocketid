@@ -1,5 +1,6 @@
 using System.Net;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Passwords;
 using Jellyfin.Plugin.PocketId.State;
 using Jellyfin.Plugin.PocketId.Tests.Support;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -33,10 +34,9 @@ public sealed class AccountServiceTests : IDisposable
     {
         var id = await _accounts.PrepareSignInAsync(Person("alice"));
         var user = Assert.Single(_jellyfin.Users);
-        Assert.Equal(new JellyfinUser(id, "alice", false, false, true, "default-provider"), user);
+        Assert.Equal(new JellyfinUser(id, "alice", false, false, true, RefusingAuthenticationProvider.JellyfinId), user);
         var link = Assert.Single(_store.Current.Links);
         Assert.Equal((id, true, AccessState.Granted, false), (link.UserId, link.CreatedByPlugin, link.Access, link.DisabledByPlugin));
-        Assert.Equal("default-provider", link.PreviousPasswordProviderId);
         Assert.Empty(_store.Current.Setups);
         Assert.Equal(id, await _accounts.PrepareSignInAsync(Person("alice")));
         Assert.Single(_jellyfin.Users);
@@ -124,7 +124,7 @@ public sealed class AccountServiceTests : IDisposable
         Assert.All(_jellyfin.Users.Where(u => u.Name != "alice"), u => Assert.True(u.IsDisabled));
 
         var id = await _accounts.PrepareSignInAsync(Person("alice"));
-        Assert.Equal(new JellyfinUser(id, "alice", false, false, true, "default-provider"), Assert.Single(_jellyfin.Users));
+        Assert.Equal(new JellyfinUser(id, "alice", false, false, true, RefusingAuthenticationProvider.JellyfinId), Assert.Single(_jellyfin.Users));
         Assert.Equal(id, Assert.Single(_store.Current.Links).UserId);
         Assert.Empty(_store.Current.Setups);
     }
@@ -166,7 +166,7 @@ public sealed class AccountServiceTests : IDisposable
         }
 
         var id = await _accounts.PrepareSignInAsync(Person("alice"));
-        Assert.Equal(new JellyfinUser(id, "alice", false, false, true, "default-provider"), Assert.Single(_jellyfin.Users));
+        Assert.Equal(new JellyfinUser(id, "alice", false, false, true, RefusingAuthenticationProvider.JellyfinId), Assert.Single(_jellyfin.Users));
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class AccountServiceTests : IDisposable
         await AssertProblemAsync(AccountProblem.NotFound, () => _accounts.DismissWaitingAsync(Person("alice").Person));
 
         await AssertProblemAsync(AccountProblem.Waiting, () => _accounts.PrepareSignInAsync(Person("alice")));
-        await _accounts.LinkAsync(Person("alice").Person, null, existing.Id, proof: null);
+        await _accounts.LinkAsync(Person("alice").Person, existing.Id);
         Assert.Empty(_store.Current.Waiting);
         Assert.Equal("alice", Assert.Single(_store.Current.Links).Username);
         Assert.Equal(existing.Id, await _accounts.PrepareSignInAsync(Person("alice")));
@@ -400,10 +400,10 @@ public sealed class AccountServiceTests : IDisposable
     public async Task One_person_and_one_user_have_at_most_one_link()
     {
         var (one, two) = (_jellyfin.Add("one"), _jellyfin.Add("two"));
-        await _accounts.LinkAsync(Person("alice").Person, null, one.Id, null);
-        await AssertProblemAsync(AccountProblem.UserAlreadyLinked, () => _accounts.LinkAsync(Person("bob").Person, null, one.Id, null));
-        await AssertProblemAsync(AccountProblem.PersonAlreadyLinked, () => _accounts.LinkAsync(Person("alice").Person, null, two.Id, null));
-        await AssertProblemAsync(AccountProblem.UserNotFound, () => _accounts.LinkAsync(Person("bob").Person, null, Guid.NewGuid(), null));
+        await _accounts.LinkAsync(Person("alice").Person, one.Id);
+        await AssertProblemAsync(AccountProblem.UserAlreadyLinked, () => _accounts.LinkAsync(Person("bob").Person, one.Id));
+        await AssertProblemAsync(AccountProblem.PersonAlreadyLinked, () => _accounts.LinkAsync(Person("alice").Person, two.Id));
+        await AssertProblemAsync(AccountProblem.UserNotFound, () => _accounts.LinkAsync(Person("bob").Person, Guid.NewGuid()));
     }
 
     [Fact]
@@ -412,10 +412,10 @@ public sealed class AccountServiceTests : IDisposable
         var user = _jellyfin.Add("alice");
         var proof = Secrets.Hash(_jellyfin.NewToken(user.Id));
         await _jellyfin.EndSessionAsync(user.Id, proof);
-        await AssertProblemAsync(AccountProblem.AccessChanged, () => _accounts.LinkAsync(Person("alice").Person, null, user.Id, proof));
+        await AssertProblemAsync(AccountProblem.AccessChanged, () => _accounts.LinkOwnAsync(Person("alice") with { Username = null }, user.Id, proof));
 
         proof = Secrets.Hash(_jellyfin.NewToken(user.Id));
-        await _accounts.LinkAsync(Person("alice").Person, "alice", user.Id, proof);
+        await _accounts.LinkOwnAsync(Person("alice"), user.Id, proof);
         Assert.False(_store.Current.LinkOf(user.Id)!.CreatedByPlugin);
     }
 
@@ -424,10 +424,10 @@ public sealed class AccountServiceTests : IDisposable
     {
         var admin = _jellyfin.Add("recovery", admin: true);
         await SaveRecoveryAsync(admin.Id);
-        await AssertProblemAsync(AccountProblem.RecoveryAdmin, () => _accounts.LinkAsync(Person("alice").Person, null, admin.Id, null));
+        await AssertProblemAsync(AccountProblem.RecoveryAdmin, () => _accounts.LinkAsync(Person("alice").Person, admin.Id));
 
         var linked = _jellyfin.Add("linked", admin: true);
-        await _accounts.LinkAsync(Person("alice").Person, null, linked.Id, null);
+        await _accounts.LinkAsync(Person("alice").Person, linked.Id);
         var ordinary = _jellyfin.Add("ordinary");
         var disabled = _jellyfin.Add("disabled", admin: true, disabled: true);
         var open = _jellyfin.Add("open", admin: true, password: false);
@@ -451,13 +451,13 @@ public sealed class AccountServiceTests : IDisposable
         };
         await Assert.ThrowsAsync<IOException>(() => _accounts.PrepareSignInAsync(Person("alice")));
         var unfinished = Assert.Single(_jellyfin.Users);
-        await AssertProblemAsync(AccountProblem.UserAlreadyLinked, () => _accounts.LinkAsync(Person("bob").Person, null, unfinished.Id, null));
+        await AssertProblemAsync(AccountProblem.UserAlreadyLinked, () => _accounts.LinkAsync(Person("bob").Person, unfinished.Id));
     }
 
     private static PocketIdIdentity Person(string subject) => Person(subject, subject);
 
     private static PocketIdIdentity Person(string subject, string? name) =>
-        new(new PersonKey("https://id.example.com", subject), name, "sid-" + subject) { AskedAt = DateTimeOffset.MaxValue };
+        new(new PersonKey("https://id.example.com", subject), name, "sid-" + subject) { AskedAt = DateTimeOffset.MaxValue, StartedAt = DateTimeOffset.MaxValue };
 
     private static async Task AssertProblemAsync(AccountProblem expected, Func<Task> action) =>
         Assert.Equal(expected, (await Assert.ThrowsAsync<AccountProblemException>(action)).Problem);

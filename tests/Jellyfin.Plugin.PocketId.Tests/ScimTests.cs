@@ -436,8 +436,10 @@ public sealed class ScimTests : HostTest
     public async Task Someone_linked_by_hand_is_recognised(AccessState access)
     {
         var existing = Host.Jellyfin.Add("someone", admin: true);
-        var proof = access == AccessState.Granted ? Secrets.Hash(Host.Jellyfin.NewToken(existing.Id)) : null;
-        await Host.Accounts.LinkAsync(Person("id-alice"), null, existing.Id, proof);
+        await (access == AccessState.Granted
+            ? Host.Accounts.LinkOwnAsync(
+                new PocketIdIdentity(Person("id-alice"), null, null), existing.Id, Secrets.Hash(Host.Jellyfin.NewToken(existing.Id)))
+            : Host.Accounts.LinkAsync(Person("id-alice"), existing.Id));
         using var pocketId = Host.NewSync();
         pocketId.Add(Alice);
         await SyncAsync(pocketId);
@@ -449,7 +451,7 @@ public sealed class ScimTests : HostTest
     public async Task Someone_an_administrator_linked_is_not_listed_and_so_not_deleted()
     {
         var existing = Host.Jellyfin.Add("someone");
-        await Host.Accounts.LinkAsync(Person("id-carol"), null, existing.Id, null);
+        await Host.Accounts.LinkAsync(Person("id-carol"), existing.Id);
         Host.Clock.Advance(TimeSpan.FromHours(1));
         using var pocketId = Host.NewSync();
         pocketId.Add(Alice);
@@ -481,12 +483,12 @@ public sealed class ScimTests : HostTest
         var asked = Host.Clock.GetUtcNow();
         pocketId.Add(Alice with { Groups = [] });
         await pocketId.SyncAsync();
-        var old = new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = asked };
+        var old = new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = asked, StartedAt = asked };
         var refused = await Assert.ThrowsAsync<AccountProblemException>(() => Host.Accounts.PrepareSignInAsync(old));
         Assert.Equal(AccountProblem.AccessChanged, refused.Problem);
         AssertClosed(User("alice").Id, AccessState.Removed);
 
-        await Host.Accounts.PrepareSignInAsync(old with { AskedAt = Host.Clock.GetUtcNow() });
+        await Host.Accounts.PrepareSignInAsync(old with { AskedAt = Host.Clock.GetUtcNow(), StartedAt = Host.Clock.GetUtcNow() });
         AssertOpen(User("alice").Id);
     }
 
@@ -688,7 +690,7 @@ public sealed class ScimTests : HostTest
             {
                 try
                 {
-                    var identity = new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = asked };
+                    var identity = new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = asked, StartedAt = asked };
                     var id = await Host.Accounts.PrepareSignInAsync(identity);
                     await Host.Accounts.StartSessionAsync(identity, id, new ClientDevice($"device-{i}", "x", IPAddress.Loopback));
                 }
@@ -853,12 +855,13 @@ public sealed class ScimTests : HostTest
         if (link)
         {
             id = Host.Jellyfin.Add("alice").Id;
-            await Host.Accounts.LinkAsync(Person("id-alice"), "alice", id, Secrets.Hash(Host.Jellyfin.NewToken(id)));
+            await Host.Accounts.LinkOwnAsync(
+                new PocketIdIdentity(Person("id-alice"), "alice", null), id, Secrets.Hash(Host.Jellyfin.NewToken(id)));
         }
         else
         {
             id = await Host.Accounts.PrepareSignInAsync(
-                new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = Host.Clock.GetUtcNow() });
+                new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = Host.Clock.GetUtcNow(), StartedAt = Host.Clock.GetUtcNow() });
         }
 
         AssertOpen(id);
@@ -927,11 +930,8 @@ public sealed class ScimTests : HostTest
         Assert.Equal((access, true, false), (link.Access, link.DisabledByPlugin, link.Closing));
     }
 
-    private async Task DisableByHandAsync(Guid id, bool disabled)
-    {
-        using var response = await Browser.SendAsync(HttpMethod.Post, $"/Users/{id}/Policy?disabled={disabled}", null, null);
-        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-    }
+    private async Task DisableByHandAsync(Guid id, bool disabled) =>
+        Assert.Equal(HttpStatusCode.NoContent, await SavePolicyAsync(id, p => p.IsDisabled = disabled));
 
     private async Task<string> AdminAsync(HttpMethod method, string path, object? body = null)
     {

@@ -19,7 +19,7 @@ public sealed class IdTokenValidator : IIdentityTokenValidator
     /// Pocket ID lets every client choose its algorithm. These are all public-key algorithms that the
     /// validation library supports. It cannot check EdDSA. Never add a symmetric one or "none".
     /// </summary>
-    private static readonly string[] Algorithms =
+    internal static readonly string[] Algorithms =
     [
         SecurityAlgorithms.RsaSha256, SecurityAlgorithms.RsaSha384, SecurityAlgorithms.RsaSha512,
         SecurityAlgorithms.RsaSsaPssSha256, SecurityAlgorithms.RsaSsaPssSha384, SecurityAlgorithms.RsaSsaPssSha512,
