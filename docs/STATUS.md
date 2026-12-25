@@ -9,8 +9,8 @@ independently of whoever built it.
 | 2. Linking and sign-in | Done | 2026-12-25: `lab.py verify` from a clean lab on Jellyfin 12.0. 16 script, 251 unit and 38 lab tests passed |
 | 3. SCIM | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 396 unit tests passed, and 55 lab tests on each Jellyfin version |
 | 4. Sign-out and passwords | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 512 unit tests passed, and 82 lab tests on each Jellyfin version |
-| 5. Admin page, guides and profile pictures | In progress | |
-| 6. Independent security review | Planned | |
+| 5. Admin page, guides and profile pictures | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 615 unit tests passed, and 97 lab tests on each Jellyfin version. Admin page and login button also looked at in a browser on 12.4, at phone and desktop size |
+| 6. Independent security review | In progress | |
 | 7. Release preparation, update runbook, then the README marked complete | Planned | |
 
 Known limits: tested only on macOS with Apple silicon. No published checksum was found for the
