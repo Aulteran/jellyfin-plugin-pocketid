@@ -299,7 +299,7 @@ the plugin's data was lost.
 | no picture, because somebody deleted the plugin's | It stays without, until Pocket ID has another picture. For this the state holds the hash of the last one |
 
 - Pocket ID gives everybody a picture. Without an own one it is the initials, or the administrator's default. Neither the claim nor
-  the answer says which, so these are copied too.
+  the answer says which, so these are copied too. If the initials change, that is another picture: somebody who deleted theirs gets it.
 - Pocket ID sends no `ETag` or date, so the picture is downloaded at every sign-in and its hash compared. That is a few
   kilobytes. `?skipCache=1` keeps a proxy from answering with a picture that is up to 15 minutes old.
 - The picture is set with one `UpdateUserAsync`, then looked at again after two seconds, and up to four times: Jellyfin saves the time of a person's

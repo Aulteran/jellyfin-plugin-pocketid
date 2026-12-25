@@ -71,7 +71,10 @@ public class PictureTests(ITestOutputHelper output) : SignInTest(output)
         using var browser = await OpenBrowserAsync(person.Id);
         var (userId, token) = await SignInAsync(browser);
         await WaitForPictureAsync(userId, null);
-        await SettleAsync();
+        // The plugin looks at the picture again before it writes down that it is there.
+        var state = Assert.Single(Directory.EnumerateFiles(Lab.Data, "state.json", SearchOption.AllDirectories));
+        await WaitAsync(() => JsonNode.Parse(File.ReadAllText(state))!["Pictures"]!.AsArray()
+            .Any(p => Guid.Parse(Text(p!["UserId"])) == Guid.Parse(userId)));
 
         await Lab.JellyfinAsync(HttpMethod.Delete, $"/UserImage?userId={userId}", null, token);
         Assert.Empty(OwnFiles(userId));
