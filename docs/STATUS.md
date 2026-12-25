@@ -1,6 +1,6 @@
 # Build status
 
-Not ready to install. One line per phase, updated only after its checks have been repeated
+Not released, and not tried on a real server yet. One line per phase, updated only after its checks have been repeated
 independently of whoever built it.
 
 | Phase | State | Last checked |
@@ -11,7 +11,9 @@ independently of whoever built it.
 | 4. Sign-out and passwords | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 512 unit tests passed, and 82 lab tests on each Jellyfin version |
 | 5. Admin page, guides and profile pictures | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 20 script and 615 unit tests passed, and 97 lab tests on each Jellyfin version. Admin page and login button also looked at in a browser on 12.4, at phone and desktop size |
 | 6. Independent security review | Done | 2026-12-25: a separate reviewer attacked the plugin, and its confirmed findings are fixed. `lab.py --jellyfin 12.0,12.4 verify` from clean labs: 20 script and 706 unit tests passed, and 105 lab tests on each Jellyfin version, now also over HTTPS and with a base path. The most important attacks were repeated on 12.4 after the fixes and fail |
-| 7. Release preparation, update runbook, then the README marked complete | In progress | |
+| 7. Packaging, automated builds, licences and update runbook | Done | 2026-12-25: `lab.py --jellyfin 12.0,12.4 verify` from clean labs. 38 script and 706 unit tests passed, 105 lab tests on each Jellyfin version, and installing and updating the package on both. Jellyfin was updated from 12.0 to 12.4 and put back, see [the record](JELLYFIN-UPDATES.md#record) |
+| 8. Ask for the password when linking your own account, and end all sessions when a link is removed | In progress | |
+| 9. README brought up to date | Planned | |
 
 Known limits: tested only on macOS with Apple silicon. No published checksum was found for the
 Jellyfin and ffmpeg archives used by the lab.
