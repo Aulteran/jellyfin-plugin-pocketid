@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.WebSockets;
 using Jellyfin.Data;
 using Jellyfin.Data.Events.Users;
 using Jellyfin.Data.Queries;
@@ -217,7 +218,28 @@ public sealed class JellyfinServer(
         FindSession(userId, tokenHash) is { } device ? sessions.Logout(device) : Task.CompletedTask;
 
     /// <inheritdoc />
-    public Task EndAllSessionsAsync(Guid userId) => sessions.RevokeUserTokens(userId, string.Empty);
+    public async Task EndAllSessionsAsync(Guid userId)
+    {
+        await sessions.RevokeUserTokens(userId, string.Empty).ConfigureAwait(false);
+
+        // Jellyfin has now closed the web sockets of the devices that the tokens were made for. But a client can name another
+        // device when it opens one, and that would stay open.
+        foreach (var session in FindOpen(userId))
+        {
+            try
+            {
+                await sessions.ReportSessionEnded(session.Id).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is WebSocketException or ObjectDisposedException or OperationCanceledException)
+            {
+                // The connection was gone already. Jellyfin forgets the session before it closes that.
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public bool HasSessions(Guid userId) =>
+        devices.GetDevices(new DeviceQuery { UserId = userId }).Items.Count > 0 || FindOpen(userId).Count > 0;
 
     /// <inheritdoc />
     public string PictureFolder => configuration.ApplicationPaths.UserConfigurationDirectoryPath;
@@ -319,6 +341,8 @@ public sealed class JellyfinServer(
 
     private User Require(Guid id) =>
         users.GetUserById(id) ?? throw NoUser();
+
+    private List<SessionInfo> FindOpen(Guid userId) => [.. sessions.Sessions.Where(s => s.UserId == userId)];
 
     private Device? FindSession(Guid userId, string tokenHash) =>
         devices.GetDevices(new DeviceQuery { UserId = userId }).Items

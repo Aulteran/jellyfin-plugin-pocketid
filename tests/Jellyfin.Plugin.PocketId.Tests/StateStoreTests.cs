@@ -6,6 +6,10 @@ namespace Jellyfin.Plugin.PocketId.Tests;
 
 public sealed class StateStoreTests : IDisposable
 {
+    private const string Version4 = """
+        {"SchemaVersion":4,"Settings":null,"Links":[],"Setups":[],"Waiting":[],"Sessions":[],"Scim":{"Users":[],"Groups":[]},"Passwords":{"Mode":"Allow","Selected":[],"Refused":[]},"Pictures":[]}
+        """;
+
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly TestFolder _folder = new();
@@ -79,6 +83,7 @@ public sealed class StateStoreTests : IDisposable
                 Refused = [new RefusedAccount { UserId = user, PreviousProviderId = "provider", HadNoPassword = true }],
             },
             Pictures = [new PluginPicture(user, "picture-hash")],
+            Ending = [user, Guid.NewGuid()],
         };
         _folder.OpenStore().Update(_ => state);
 
@@ -101,6 +106,27 @@ public sealed class StateStoreTests : IDisposable
         Assert.Equal(state.Passwords.Selected.AsEnumerable(), loaded.Passwords.Selected);
         Assert.Equal(state.Passwords.Refused.AsEnumerable(), loaded.Passwords.Refused);
         Assert.Equal(state.Pictures.AsEnumerable(), loaded.Pictures);
+        Assert.Equal(state.Ending.AsEnumerable(), loaded.Ending);
+    }
+
+    /// <summary>The file as version 4 wrote it before it noted whose sessions still have to end.</summary>
+    [Fact]
+    public void The_file_of_version_4_without_a_list_of_endings_has_none()
+    {
+        File.WriteAllText(_folder.StateFile, Version4);
+        var store = _folder.OpenStore();
+        Assert.Equal(StoreCondition.Ready, store.Condition);
+        Assert.False(store.Current.Ending.IsDefault);
+        Assert.Empty(store.Current.Ending);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""["22222222-2222-2222-2222-222222222222","22222222-2222-2222-2222-222222222222"]""")]
+    public void A_wrong_list_of_endings_is_damaged(string endings)
+    {
+        File.WriteAllText(_folder.StateFile, Version4[..^1] + $$""","Ending":{{endings}}}""");
+        Assert.Equal(StoreCondition.Damaged, _folder.OpenStore().Condition);
     }
 
     /// <summary>The file as version 3 wrote it, the last one before pictures.</summary>

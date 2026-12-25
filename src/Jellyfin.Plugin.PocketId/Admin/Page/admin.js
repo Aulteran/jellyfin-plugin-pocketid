@@ -9,6 +9,7 @@ const warningTexts = {
     recoveryAdministratorSchedule: (w, name) => `The recovery administrator ${name} has an access schedule and can sign in only at some hours. At all others nobody may be able to sign in if Pocket ID stops working. If this is not on purpose, delete the schedule under Dashboard, Users.`,
     recoveryAdministratorClosedNow: (w, name) => `The recovery administrator ${name} cannot sign in at this hour, because of the access schedule of the account. If Pocket ID stopped working now, nobody might be able to sign in. Delete the schedule under Dashboard, Users.`,
     passwordSettingPending: (w, name) => `The passwords setting has not reached ${name} yet. The plugin tries again. If this stays, look at Jellyfin's log.`,
+    signOutPending: (w, name) => `The link of ${name} was removed, but not all sessions of the account could be ended. The plugin tries again at the next sync and when Jellyfin restarts. To shut the person out now, disable the account under Dashboard, Users.`,
     passwordRefusedOutsideSetting: (w, name) => `${name} cannot use a password, although the setting allows it. Save the passwords setting again to correct this.`,
     setupAccountLeftOver: (w, name) => `The account ${name} was left behind when creating an account was interrupted. It is disabled and not needed. You can delete it under Dashboard, Users.`,
     jellyfinNotTested: w => `This is Jellyfin ${w.detail}, which is newer than the last version the plugin was tested with. Check that signing in still works, and look for a newer version of the plugin.`,
@@ -57,7 +58,7 @@ class Problem extends Error {
     }
 }
 
-async function call(method, path, body) {
+async function call(method, path, body, wantsStatus) {
     const headers = { Authorization: `MediaBrowser Token="${ApiClient.accessToken()}"` };
     if (body !== undefined) {
         headers['Content-Type'] = 'application/json';
@@ -86,7 +87,7 @@ async function call(method, path, body) {
             answer?.errors);
     }
 
-    return answer;
+    return wantsStatus ? response.status : answer;
 }
 
 function element(tag, text, className) {
@@ -222,6 +223,7 @@ export default function (view) {
         find('pidStore').hidden = isReady;
         find('pidMain').hidden = !isReady;
         if (!isReady) {
+            find('pidStore').className = 'pid-box pid-bad';
             find('pidStore').textContent = storeProblems[status.store] ?? 'The plugin\'s stored data cannot be used.';
             return;
         }
@@ -336,17 +338,29 @@ export default function (view) {
 
             item.append(element('div', notes.join(' · '), 'pid-help'), element('div', `Pocket ID user ID: ${l.subject}`, 'pid-help'));
             const unlink = button('Remove the link', () => run(unlink, async () => {
-                if (!await ask(`Remove the link of ${name}?`, [
-                    element('p', 'The sessions that were started with Pocket ID end. The account stays as it is, with its settings and history.'),
-                    element('p', 'This does not shut the person out: TVs that were let in with Quick Connect and sessions with a password stay signed in, and leaving the group no longer closes the account. To shut them out, take them out of the group in Pocket ID first, or disable the account in Jellyfin.'),
-                    element('p', 'While syncing is on and this person is in the group, they have to wait for you before they can sign in with Pocket ID again.')
+                const isOwn = same(l.userId, ApiClient.getCurrentUserId());
+                if (!await ask(isOwn ? 'Remove your own link?' : `Remove the link of ${name}?`, [
+                    ...isOwn ? [element('p', 'This is your own account. You are signed out too, here and everywhere else, and have to sign in again.', 'pid-box pid-warning')] : [],
+                    element('p', `${name} is signed out everywhere: in browsers, in apps and on TVs. The account stays as it is, with its settings and history.`),
+                    element('p', howToGetIn(l)),
+                    element('p', 'With Pocket ID this account can be used again only when it is linked again. While the person is in the group in Pocket ID, the next sync or sign-in gives them a new, empty account. If their username is already used here, they wait for your decision instead.'),
+                    element('p', 'Leaving the group no longer closes this account. To shut the person out, disable it under Dashboard, Users.')
                 ], 'Remove the link')) {
                     return null;
                 }
 
-                await call('DELETE', `links/${l.userId}`);
+                const isDone = await call('DELETE', `links/${l.userId}`, undefined, true) !== 202;
+                if (isOwn) {
+                    signedOut(isDone);
+                    return null;
+                }
+
                 await load();
-                return `The link of ${name} was removed.`;
+                if (!isDone) {
+                    throw new Problem(`The link of ${name} was removed, but not all sessions of the account could be ended. See the warnings.`);
+                }
+
+                return `The link of ${name} was removed, and the account was signed out everywhere.`;
             }), `Remove the link of ${name}`);
             const row = element('div', undefined, 'pid-row');
             row.append(unlink);
@@ -358,6 +372,37 @@ export default function (view) {
         }
 
         fillUnlinked(find('pidLinkUser'));
+    }
+
+    /** What is left to somebody without a link. The setting for passwords does not change with it. */
+    function howToGetIn(link) {
+        const { mode, selected } = data.passwords;
+        if (data.users.find(u => same(u.id, link.userId))?.isDisabled) {
+            return 'The account is disabled and stays so. Nobody can sign in to it until you enable it.';
+        }
+
+        if (mode === 'RefuseEveryone' || (mode === 'RefuseSelected' && selected.some(id => same(id, link.userId)))) {
+            return 'The account\'s password is refused, and stays so. Until it is linked again, nobody can sign in to it.';
+        }
+
+        return link.createdByPlugin
+            ? 'A password would be allowed, but the plugin created this account with a random one that nobody knows. Unless somebody has set another one, nobody can sign in to it until it is linked again or you reset the password.'
+            : 'The person can still sign in with the Jellyfin password of the account, if it has one.';
+    }
+
+    /** The token of this browser has just ended, so nothing here works any more. */
+    function signedOut(isDone) {
+        const box = find('pidStore');
+        const again = button('Sign in again', () => location.reload());
+        const row = element('div', undefined, 'pid-row');
+        row.append(again);
+        box.replaceChildren(element('div', isDone
+            ? 'Your link was removed and you are signed out everywhere.'
+            : 'Your link was removed, but not all of your sessions could be ended. When you are signed in again, see the warnings on this page.'), row);
+        box.className = 'pid-box pid-warning';
+        box.hidden = false;
+        find('pidMain').hidden = true;
+        again.focus();
     }
 
     function fillUnlinked(select) {

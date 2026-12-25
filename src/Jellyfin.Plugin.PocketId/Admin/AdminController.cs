@@ -131,15 +131,14 @@ public sealed class AdminController(
         return NoContent();
     });
 
-    /// <summary>Removes a link and ends the sessions started with it.</summary>
+    /// <summary>Removes a link and ends every session of the account, also the caller's own if it is theirs.</summary>
     /// <param name="userId">The Jellyfin user ID.</param>
-    /// <returns>Nothing.</returns>
+    /// <returns>Nothing. The status is 202 if the link is gone and some sessions may still be open, see the warnings.</returns>
     [HttpDelete("links/{userId:guid}")]
     [Authorize(Policy = Policies.RequiresElevation)]
     public Task<IActionResult> DeleteLink(Guid userId) => RunAsync(async () =>
     {
-        await accounts.UnlinkAsync(userId).ConfigureAwait(false);
-        return NoContent();
+        return await accounts.UnlinkAsync(userId).ConfigureAwait(false) ? NoContent() : Accepted();
     });
 
     /// <summary>Lists the people who wait for a decision.</summary>

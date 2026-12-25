@@ -49,6 +49,12 @@ public sealed record PocketIdState
     /// <summary>Gets the pictures that the plugin gave to accounts.</summary>
     public required ImmutableArray<PluginPicture> Pictures { get; init; }
 
+    /// <summary>
+    /// Gets the Jellyfin users whose link was removed and whose sessions have not all ended yet. Files from before this was
+    /// here have none.
+    /// </summary>
+    public ImmutableArray<Guid> Ending { get; init; } = [];
+
     /// <summary>Finds the link of a person.</summary>
     /// <param name="person">The person.</param>
     /// <returns>The link, or null.</returns>
@@ -65,14 +71,18 @@ public sealed record PocketIdState
     public PocketIdState WithLink(AccountLink link) =>
         this with { Links = Links.RemoveAll(l => l.Person == link.Person).Add(link) };
 
-    /// <summary>Removes a person's link and the records that depend on it.</summary>
+    /// <summary>
+    /// Removes a person's link and the records that depend on it. In the same step it notes that the sessions of the account
+    /// have to end, so that no way of removing a link can forget them.
+    /// </summary>
     /// <param name="person">The person.</param>
     /// <returns>The new state.</returns>
-    public PocketIdState WithoutLink(PersonKey person) => this with
+    public PocketIdState WithoutLink(PersonKey person) => LinkOf(person) is not { } link ? this : this with
     {
-        Links = Links.RemoveAll(l => l.Person == person),
+        Links = Links.Remove(link),
         Sessions = Sessions.RemoveAll(s => s.Person == person),
-        Pictures = Pictures.RemoveAll(p => p.UserId == LinkOf(person)?.UserId),
+        Pictures = Pictures.RemoveAll(p => p.UserId == link.UserId),
+        Ending = Ending.Remove(link.UserId).Add(link.UserId),
     };
 
     /// <summary>Records the picture that an account got.</summary>
@@ -201,6 +211,11 @@ public sealed record PocketIdState
         if (Passwords.Refused.DistinctBy(r => r.UserId).Count() != Passwords.Refused.Length)
         {
             return "an account's password is refused twice";
+        }
+
+        if (Ending.Distinct().Count() != Ending.Length)
+        {
+            return "an account is signed out twice";
         }
 
         if (Pictures.DistinctBy(p => p.UserId).Count() != Pictures.Length)

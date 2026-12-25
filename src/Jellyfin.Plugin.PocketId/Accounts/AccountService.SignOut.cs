@@ -76,6 +76,51 @@ public sealed partial class AccountService
         }
     });
 
+    /// <summary>Finds the accounts whose link was removed and that may still have sessions.</summary>
+    /// <returns>The Jellyfin user IDs.</returns>
+    public IReadOnlyList<Guid> FindEnding() => [.. store.Current.Ending.Where(id => server.Find(id) is not null)];
+
+    private async Task<bool> TryEndSessionsLeftAsync(Guid userId)
+    {
+        try
+        {
+            await EndSessionsLeftAsync(userId).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (exception is not StoreUnavailableException)
+        {
+            Log.EndingFailed(logger, userId, exception);
+            return false;
+        }
+    }
+
+    /// <summary>Ends the sessions that an account still has although its link was removed. Without such an account it does nothing.</summary>
+    private async Task EndSessionsLeftAsync(Guid userId)
+    {
+        if (!store.Current.Ending.Contains(userId))
+        {
+            return;
+        }
+
+        if (server.Find(userId) is not null)
+        {
+            // Jellyfin notes the last activity of a session after a request. If the session ends just then, it can come back.
+            for (var attempt = 0; attempt == 0 || server.HasSessions(userId); attempt++)
+            {
+                if (attempt == 3)
+                {
+                    throw new InvalidOperationException("The Jellyfin sessions did not stay ended.");
+                }
+
+                await server.EndAllSessionsAsync(userId).ConfigureAwait(false);
+            }
+
+            Log.UnlinkedSignedOut(logger, userId);
+        }
+
+        store.Update(s => s with { Ending = s.Ending.Remove(userId) });
+    }
+
     private async Task EndSessionsOfAsync(Func<LinkedSession, bool> isMeant)
     {
         var sessions = store.Current.Sessions.Where(isMeant).ToList();

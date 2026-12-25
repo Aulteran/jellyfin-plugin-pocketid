@@ -37,6 +37,7 @@ public sealed class AdminWarnings(StateStore store, AccountService accounts, IJe
             warnings.AddRange(FindRecoveryLimits(limits).Select(l => new WarningEntry { Kind = l.Kind, UserId = recovery, Detail = l.Detail }));
         }
 
+        warnings.AddRange(accounts.FindEnding().Select(u => new WarningEntry { Kind = "signOutPending", UserId = u }));
         warnings.AddRange(accounts.FindPasswordsPending().Select(u => new WarningEntry { Kind = "passwordSettingPending", UserId = u }));
         warnings.AddRange(accounts.FindPasswordsRefusedElsewhere().Select(u => new WarningEntry { Kind = "passwordRefusedOutsideSetting", UserId = u }));
         warnings.AddRange(accounts.FindLeftOverSetups().Select(u => new WarningEntry { Kind = "setupAccountLeftOver", UserId = u }));

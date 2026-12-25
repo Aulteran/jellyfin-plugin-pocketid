@@ -218,10 +218,10 @@ public sealed partial class AccountService(
     /// <param name="userId">The Jellyfin user ID.</param>
     /// <returns>A task.</returns>
     /// <exception cref="AccountProblemException">The two cannot be linked.</exception>
-    public Task LinkAsync(PersonKey person, Guid userId) => LockedAsync(() =>
+    public Task LinkAsync(PersonKey person, Guid userId) => LockedAsync(async () =>
     {
+        await EndSessionsLeftAsync(userId).ConfigureAwait(false);
         Link(person, null, userId, AccessState.Unknown);
-        return Task.CompletedTask;
     });
 
     /// <summary>
@@ -242,11 +242,7 @@ public sealed partial class AccountService(
         await ApplyPasswordsAsync().ConfigureAwait(false);
 
         // First everything else, so that nobody can try passwords here who could not link anyway.
-        await LockedAsync(() =>
-        {
-            RequireOwnLinkPossible(identity, userId, proof);
-            return Task.CompletedTask;
-        }).ConfigureAwait(false);
+        await LockedAsync(() => RequireOwnLinkPossibleAsync(identity, userId, proof)).ConfigureAwait(false);
         if (string.IsNullOrEmpty(password))
         {
             throw new AccountProblemException(AccountProblem.PasswordNeeded);
@@ -259,16 +255,16 @@ public sealed partial class AccountService(
         }
 
         // So all of it is looked at again.
-        await LockedAsync(() =>
+        await LockedAsync(async () =>
         {
-            RequireOwnLinkPossible(identity, userId, proof);
+            await RequireOwnLinkPossibleAsync(identity, userId, proof).ConfigureAwait(false);
             Link(identity.Person, identity.Username, userId, AccessState.Granted);
-            return Task.CompletedTask;
         }).ConfigureAwait(false);
     }
 
-    private void RequireOwnLinkPossible(PocketIdIdentity identity, Guid userId, string proof)
+    private async Task RequireOwnLinkPossibleAsync(PocketIdIdentity identity, Guid userId, string proof)
     {
+        await EndSessionsLeftAsync(userId).ConfigureAwait(false);
         RequireNotSignedOut(identity);
         RequireUnlinked(identity.Person);
         if (RequireLinkableByOwner(userId).IsDisabled || !server.SessionExists(userId, proof))
@@ -309,20 +305,35 @@ public sealed partial class AccountService(
         }
     }
 
-    /// <summary>Removes a link and ends the sessions that were started through it. The account stays as it is.</summary>
+    /// <summary>
+    /// Removes a link and ends every session of the account, however it began. The account itself stays as it is. If the
+    /// sessions do not end, the plugin goes on trying, see <see cref="PocketIdState.Ending"/>, and so does a second call.
+    /// </summary>
     /// <param name="userId">The Jellyfin user ID.</param>
-    /// <returns>A task.</returns>
+    /// <returns>Whether every session has ended.</returns>
     /// <exception cref="AccountProblemException">The user is not linked.</exception>
-    public Task UnlinkAsync(Guid userId) => LockedAsync(async () =>
+    public Task<bool> UnlinkAsync(Guid userId) => LockedAsync(async () =>
     {
-        var link = store.Current.LinkOf(userId) ?? throw new AccountProblemException(AccountProblem.NotFound);
-        foreach (var session in store.Current.Sessions.Where(s => s.Person == link.Person))
+        if (store.Current.LinkOf(userId) is { } link)
         {
-            await server.EndSessionAsync(session.UserId, session.TokenHash).ConfigureAwait(false);
+            if (link.Closing && !store.Current.IsUnfinished(link.Person) && server.Find(userId) is not null)
+            {
+                // Pocket ID took the access away, and that was cut off. Without the link nobody would finish it.
+                await FinishClosingAsync(link, s => s).ConfigureAwait(false);
+            }
+
+            // Also stops a sign-in that is under way, even if the account is linked again at once. Without room for the mark,
+            // a ticket still finds no link.
+            _endedPeople.TryAdd(link.Person, time.GetUtcNow() + MarkLifetime);
+            store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person));
+            Log.Unlinked(logger, userId);
+        }
+        else if (!store.Current.Ending.Contains(userId))
+        {
+            throw new AccountProblemException(AccountProblem.NotFound);
         }
 
-        store.Update(s => s.WithoutLink(link.Person).WithoutSetup(link.Person));
-        Log.Unlinked(logger, userId);
+        return await TryEndSessionsLeftAsync(userId).ConfigureAwait(false);
     });
 
     /// <summary>
@@ -508,6 +519,7 @@ public sealed partial class AccountService(
             {
                 // Someone else took the name a moment ago. The account stays disabled under its setup name.
                 store.Update(s => s.WithoutLink(person));
+                await TryEndSessionsLeftAsync(user.Id).ConfigureAwait(false);
                 throw Wait(person, username, WaitingReason.UsernameTaken);
             }
         }

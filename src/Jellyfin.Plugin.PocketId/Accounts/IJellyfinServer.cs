@@ -168,6 +168,11 @@ public interface IJellyfinServer
     /// <returns>A task.</returns>
     Task EndAllSessionsAsync(Guid userId);
 
+    /// <summary>Says whether a user has any session.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <returns>Whether there is one.</returns>
+    bool HasSessions(Guid userId);
+
     /// <summary>Gets the folder where Jellyfin keeps the pictures of its users.</summary>
     string PictureFolder { get; }
 

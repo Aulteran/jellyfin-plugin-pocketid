@@ -363,6 +363,11 @@ public sealed partial class AccountService
             }
         }
 
+        foreach (var id in store.Current.Ending)
+        {
+            worked &= await TryEndSessionsLeftAsync(id).ConfigureAwait(false);
+        }
+
         return worked;
     }
 

@@ -77,7 +77,7 @@ public sealed partial class AdminPageTests
         [
             .. Enum.GetNames<ScimProblem>(), .. Enum.GetNames<ConnectionResult>(), .. Enum.GetNames<AccessState>(),
             .. Enum.GetNames<LoginButtonState>(), .. Enum.GetNames<StoreCondition>().Where(n => n != nameof(StoreCondition.Ready)),
-            "administratorWithoutAccess", "recoveryAdministratorUnusable", "passwordSettingPending", "passwordRefusedOutsideSetting",
+            "signOutPending", "administratorWithoutAccess", "recoveryAdministratorUnusable", "passwordSettingPending", "passwordRefusedOutsideSetting",
             "setupAccountLeftOver", "jellyfinNotTested", "linkedToOtherIssuer", "scimGroupNotChosen", "scimGroupNotSent",
             "scimGroupLooksDifferent", "loginButtonOldAddress", "recoveryAdministratorLockout", "recoveryAdministratorNoRemoteAccess",
             "recoveryAdministratorSchedule", "recoveryAdministratorClosedNow",

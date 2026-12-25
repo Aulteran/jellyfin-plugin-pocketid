@@ -157,6 +157,14 @@ internal sealed class FakeJellyfin : IJellyfinServer
         return (true, CheckSignIn(id, device.Address));
     }
 
+    public bool HasSessions(Guid userId)
+    {
+        lock (_lock)
+        {
+            return _tokens.ContainsValue(userId);
+        }
+    }
+
     public Task EndAllSessionsAsync(Guid userId) => ChangeAsync(nameof(EndAllSessionsAsync), () =>
     {
         lock (_lock)

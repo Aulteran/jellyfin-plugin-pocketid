@@ -42,6 +42,12 @@ internal static partial class Log
     [LoggerMessage(23, LogLevel.Information, "Unlinked Jellyfin user {UserId}")]
     public static partial void Unlinked(ILogger logger, Guid userId);
 
+    [LoggerMessage(45, LogLevel.Information, "Jellyfin user {UserId} was signed out everywhere, because the link was removed")]
+    public static partial void UnlinkedSignedOut(ILogger logger, Guid userId);
+
+    [LoggerMessage(46, LogLevel.Error, "Could not end every session of Jellyfin user {UserId}, whose link was removed. It is tried again at the next sync")]
+    public static partial void EndingFailed(ILogger logger, Guid userId, Exception exception);
+
     [LoggerMessage(24, LogLevel.Warning, "The linked Jellyfin user {UserId} no longer exists; its link was removed")]
     public static partial void LinkedUserGone(ILogger logger, Guid userId);
 

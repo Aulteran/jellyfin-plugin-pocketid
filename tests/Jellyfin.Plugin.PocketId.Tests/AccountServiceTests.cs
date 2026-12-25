@@ -205,6 +205,7 @@ public sealed class AccountServiceTests : IDisposable
         Assert.Equal(other, _jellyfin.FindByName("alice"));
         Assert.True(_jellyfin.Users.Single(u => u != other) is { IsDisabled: true, HasPassword: true });
         Assert.Empty(_store.Current.Links);
+        Assert.Empty(_store.Current.Ending);
 
         // When the name is free again the unfinished account is used.
         _jellyfin.Delete(other!.Id);
@@ -386,15 +387,19 @@ public sealed class AccountServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Unlinking_ends_the_sessions_and_keeps_the_account()
+    public async Task Unlinking_ends_every_session_and_keeps_the_account()
     {
         var id = await _accounts.PrepareSignInAsync(Person("alice"));
         await _accounts.StartSessionAsync(Person("alice"), id, Browser);
-        var password = _jellyfin.NewToken(id);
-        await _accounts.UnlinkAsync(id);
+        _jellyfin.NewToken(id);
+        var other = _jellyfin.NewToken(_jellyfin.Add("other").Id);
+        var before = _jellyfin.Find(id);
+        Assert.True(await _accounts.UnlinkAsync(id));
         Assert.Equal(1, _jellyfin.TokenCount);
-        Assert.Equal(id, _jellyfin.UserOfToken(password));
-        Assert.False(Assert.Single(_jellyfin.Users).IsDisabled);
+        Assert.NotNull(_jellyfin.UserOfToken(other));
+        Assert.Equal(before, _jellyfin.Find(id));
+        Assert.False(before!.IsDisabled);
+        Assert.Empty(_store.Current.Ending);
         Assert.Empty(_store.Current.Links);
         Assert.Empty(_store.Current.Sessions);
         await AssertProblemAsync(AccountProblem.NotFound, () => _accounts.UnlinkAsync(id));
