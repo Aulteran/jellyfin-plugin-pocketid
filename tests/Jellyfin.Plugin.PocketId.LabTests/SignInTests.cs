@@ -216,14 +216,14 @@ public class SignInTests(ITestOutputHelper output) : SignInTest(output)
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains(person.Name, page, StringComparison.Ordinal);
         Assert.Contains(user.Name, page, StringComparison.Ordinal);
-        var (completed, body) = await browser.CompleteAsync(page);
+        var (completed, body) = await browser.CompleteAsync(page, password: user.Password);
         Assert.Equal(HttpStatusCode.OK, completed);
         Assert.Null(body["accessToken"]);
 
         Assert.Equal(user.Id, (await browser.SignInAsync()).UserId);
         Assert.Equal(before, (await GetUserAsync(user.Id))["Policy"]!.ToJsonString());
         Assert.DoesNotContain(await JellyfinUsersAsync(), n => n == person.Name);
-        Evidence("password session + Pocket ID session + confirmation in one browser: linked; name and policy unchanged");
+        Evidence("password session + Pocket ID session + password again in one browser: linked; name and policy unchanged");
     }
 
     [Fact]

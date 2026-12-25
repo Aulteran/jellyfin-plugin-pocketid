@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Jellyfin.Plugin.PocketId.Testing;
@@ -18,6 +19,13 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
 
     /// <summary>Gets the file that carries one session over a restart, from one round of tests to the next.</summary>
     protected string RestartFile => Path.Combine(Lab.Data, "run", "before-restart.json");
+
+    /// <summary>Gets the file that carries sessions of an unlinked account from the round without the plugin to the next.</summary>
+    protected string EndingFile => Path.Combine(Lab.Data, "run", "ending.json");
+
+    /// <summary>Finds the plugin's stored state.</summary>
+    protected string StateFile() => Assert.Single(Directory.GetFiles(
+        Lab.Data, "state.json", new EnumerationOptions { RecurseSubdirectories = true }));
 
     /// <summary>Creates a Pocket ID user, by default in the group that may use Jellyfin.</summary>
     protected async Task<(string Id, string Name)> CreatePersonAsync(bool inGroup = true)
@@ -138,6 +146,53 @@ public abstract class SignInTest(ITestOutputHelper output) : LabTest(output)
         using var response = await Lab.Http.SendAsync(request);
         var content = await response.Content.ReadAsStringAsync();
         return (response.StatusCode, response.IsSuccessStatusCode ? Text(JsonNode.Parse(content)!["AccessToken"]) : null);
+    }
+
+    /// <summary>Opens a web socket, as Jellyfin's web client does, and waits for the first message.</summary>
+    /// <returns>A task that ends when the server closes it, or fails after 30 seconds.</returns>
+    protected async Task<Task> OpenSocketAsync(string token, string deviceId)
+    {
+        // Not in the address, which Jellyfin writes to its log here.
+        var socket = new ClientWebSocket();
+        var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        socket.Options.Proxy = null;
+        socket.Options.SetRequestHeader(
+            "Authorization", $"MediaBrowser Token=\"{token}\", Client=\"Lab\", Device=\"Lab\", DeviceId=\"{deviceId}\", Version=\"1\"");
+        var first = new TaskCompletionSource();
+        try
+        {
+            await socket.ConnectAsync(new Uri($"{Lab.JellyfinUrl.Replace("http:", "ws:", StringComparison.Ordinal)}/socket"), limit.Token);
+        }
+        catch
+        {
+            socket.Dispose();
+            limit.Dispose();
+            throw;
+        }
+
+        var closed = ReadAsync();
+        await first.Task.WaitAsync(limit.Token);
+        return closed;
+
+        async Task ReadAsync()
+        {
+            using (limit)
+            using (socket)
+            {
+                var buffer = new byte[4096];
+                try
+                {
+                    while ((await socket.ReceiveAsync(buffer, limit.Token)).MessageType != WebSocketMessageType.Close)
+                    {
+                        first.TrySetResult();
+                    }
+                }
+                catch (WebSocketException)
+                {
+                    // Jellyfin drops the connection.
+                }
+            }
+        }
     }
 
     /// <summary>Uploads a picture as Jellyfin's own profile page does.</summary>

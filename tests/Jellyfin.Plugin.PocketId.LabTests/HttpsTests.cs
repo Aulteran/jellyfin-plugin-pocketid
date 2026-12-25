@@ -44,7 +44,10 @@ public abstract class HttpsTest(ITestOutputHelper output) : SignInTest(output)
             using var linking = await OpenBrowserAsync((await CreatePersonAsync()).Id, publicUrl: address);
             var token = Text(JsonNode.Parse(await login.Content.ReadAsStringAsync())!["AccessToken"]);
             Assert.Equal(address + "/PocketId/start?link=true", await linking.BeginLinkAsync(token));
-            Assert.Equal(HttpStatusCode.OK, (await linking.CompleteAsync((await linking.GoAsync("?link=true")).Body)).Status);
+            var confirm = (await linking.GoAsync("?link=true")).Body;
+            Assert.Equal(HttpStatusCode.BadRequest, (await linking.CompleteAsync(confirm)).Status);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await linking.CompleteAsync(confirm, password: Guid.NewGuid().ToString())).Status);
+            Assert.Equal(HttpStatusCode.OK, (await linking.CompleteAsync(confirm, password: user.Password)).Status);
             Assert.Equal(user.Id, (await linking.SignInAsync()).UserId);
 
             // A browser takes a __Host- cookie only with Secure, with the path "/" and without a domain. The test's does not check that.
@@ -63,7 +66,7 @@ public abstract class HttpsTest(ITestOutputHelper output) : SignInTest(output)
             Assert.Contains(set, c => c.Name.StartsWith("__Host-PocketId-", StringComparison.Ordinal) && c.Site == "lax");
             Assert.Contains(("__Host-PocketId", "strict"), set);
             Assert.Contains(("__Host-PocketIdLink", "strict"), set);
-            Evidence($"over HTTPS {(basePath.Length == 0 ? "without a base path" : "below " + basePath)}: signed in and linked, {cookies.Count} cookies are __Host- and Secure, other origins refused, returned to {body["returnUrl"]}");
+            Evidence($"over HTTPS {(basePath.Length == 0 ? "without a base path" : "below " + basePath)}: signed in and linked with the password, not without one or with a wrong one, {cookies.Count} cookies are __Host- and Secure, other origins refused, returned to {body["returnUrl"]}");
         }
         finally
         {

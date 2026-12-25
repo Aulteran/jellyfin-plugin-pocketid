@@ -369,50 +369,16 @@ public class ScimTests(ITestOutputHelper output) : ScimTest(output)
         var (_, token) = await browser.SignInAsync();
         await SyncTwiceAsync();
         var television = await QuickConnectAsync(token);
-        using var socket = NewSocket();
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var address = $"{Lab.JellyfinUrl.Replace("http:", "ws:", StringComparison.Ordinal)}/socket";
-        await socket.ConnectAsync(new Uri(address), limit.Token);
-        var messages = 0;
-        var closed = Task.Run(async () =>
-        {
-            var buffer = new byte[4096];
-            try
-            {
-                while ((await socket.ReceiveAsync(buffer, limit.Token)).MessageType != WebSocketMessageType.Close)
-                {
-                    Interlocked.Increment(ref messages);
-                }
-            }
-            catch (WebSocketException)
-            {
-                // Jellyfin drops the connection.
-            }
-        });
-        while (Volatile.Read(ref messages) == 0)
-        {
-            await Task.Delay(50, limit.Token);
-        }
-
+        // The second one does not say which device the token was made for.
+        var closed = Task.WhenAll(await OpenSocketAsync(token, browser.DeviceId), await OpenSocketAsync(token, NewName("lab-other")));
         await SetMembersAsync();
         Assert.False(closed.IsCompleted);
         await SyncAsync();
         await closed;
         Assert.Equal(HttpStatusCode.Unauthorized, await TokenStatusAsync(token));
         Assert.Equal(HttpStatusCode.Unauthorized, await TokenStatusAsync(television));
-        using var again = NewSocket();
-        await Assert.ThrowsAsync<WebSocketException>(() => again.ConnectAsync(new Uri(address), limit.Token));
-        Evidence("access removed: the open web socket is closed and a new one is refused, and a TV let in with Quick Connect is signed out");
-
-        ClientWebSocket NewSocket()
-        {
-            // Not in the address, which Jellyfin writes to its log here.
-            var made = new ClientWebSocket();
-            made.Options.Proxy = null;
-            made.Options.SetRequestHeader(
-                "Authorization", $"MediaBrowser Token=\"{token}\", Client=\"Lab\", Device=\"Lab\", DeviceId=\"{browser.DeviceId}\", Version=\"1\"");
-            return made;
-        }
+        await Assert.ThrowsAsync<WebSocketException>(() => OpenSocketAsync(token, browser.DeviceId));
+        Evidence("access removed: the open web socket is closed, also one that names another device, and a new one is refused, and a TV let in with Quick Connect is signed out");
     }
 
     [Theory]

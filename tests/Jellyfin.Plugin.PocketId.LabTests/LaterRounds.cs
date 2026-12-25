@@ -51,9 +51,6 @@ public class AfterRestartTests(ITestOutputHelper output) : SignInTest(output)
 
     private static string SubjectOf(JsonNode session) => Text(session["Person"]!["Subject"]);
 
-    private string StateFile() => Assert.Single(Directory.GetFiles(
-        Lab.Data, "state.json", new EnumerationOptions { RecurseSubdirectories = true }));
-
     private async Task<List<JsonNode>> SessionsAsync() =>
         [.. JsonNode.Parse(await File.ReadAllTextAsync(StateFile()))!["Sessions"]!.AsArray().Select(s => s!)];
 }
@@ -130,6 +127,23 @@ public class ScimStoppedTests(ITestOutputHelper output) : SignInTest(output)
         await SetPolicyAsync(Text(people["oneUser"]), "IsDisabled", true);
         await SetPolicyAsync(Text(people["twoUser"]), "EnableAllFolders", false);
     }
+
+    /// <summary>The state file as a crash leaves it just after a link was removed and before any session ended.</summary>
+    [Fact]
+    public async Task A_link_is_removed_and_the_sessions_are_still_there()
+    {
+        var user = await CreateJellyfinUserAsync(await Lab.JellyfinAdminTokenAsync(), null);
+        var (_, token) = await PasswordAsync(user.Name, user.Password);
+        var television = await QuickConnectAsync(token!);
+        var file = StateFile();
+        var state = JsonNode.Parse(await File.ReadAllTextAsync(file))!;
+        Assert.Empty(state["Ending"]!.AsArray());
+        state["Ending"]!.AsArray().Add(Guid.Parse(user.Id).ToString());
+        await File.WriteAllTextAsync(file, state.ToJsonString());
+        await File.WriteAllTextAsync(EndingFile, new JsonObject { ["user"] = user.Id, ["app"] = token, ["television"] = television }.ToJsonString());
+        Assert.Equal(HttpStatusCode.OK, await TokenStatusAsync(token!));
+        Assert.Equal(HttpStatusCode.OK, await TokenStatusAsync(television));
+    }
 }
 
 /// <summary>Runs when the plugin is back.</summary>
@@ -149,6 +163,17 @@ public class ScimAfterStopTests(ITestOutputHelper output) : ScimTest(output, kee
         Assert.False(await IsDisabledAsync(Text(people["twoUser"])));
         Assert.False((bool)(await GetUserAsync(Text(people["twoUser"])))["Policy"]!["EnableAllFolders"]!);
         Evidence("plugin not running: enabled and disabled by hand stays disabled; only the libraries changed is enabled again, with the new libraries");
+    }
+
+    [Fact]
+    public async Task Sessions_that_a_crash_left_after_removing_a_link_have_ended()
+    {
+        var before = JsonNode.Parse(await File.ReadAllTextAsync(EndingFile))!;
+        await WaitForEndAsync(Text(before["app"]));
+        await WaitForEndAsync(Text(before["television"]));
+        Assert.False(await IsDisabledAsync(Text(before["user"])));
+        Assert.Empty(JsonNode.Parse(await File.ReadAllTextAsync(StateFile()))!["Ending"]!.AsArray());
+        Evidence("cut off between removing a link and ending the sessions: the start of the plugin ends them, app and TV 401, account still enabled");
     }
 }
 
@@ -308,6 +333,9 @@ public partial class LogTests(ITestOutputHelper output) : LabTest(output)
         Assert.Contains(lines, l => l.Contains("was signed out everywhere, as Pocket ID asked", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("signed out at Pocket ID, which ended", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("The password setting was changed to RefuseEveryone", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("was signed out everywhere, because the link was removed", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("Refused: WrongPassword.", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("Could not end every session", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("A logout request failed", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("Could not make the password", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("Could not finish taking access away", StringComparison.Ordinal));

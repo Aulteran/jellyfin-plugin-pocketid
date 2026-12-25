@@ -100,14 +100,15 @@ internal sealed partial class JellyfinBrowser : IDisposable
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
-    /// <summary>Sends the ticket on a page, as its script does.</summary>
-    public async Task<(HttpStatusCode Status, JsonNode Body)> CompleteAsync(string page, string? origin = null)
+    /// <summary>Sends the ticket on a page, as its script does, for a link with the Jellyfin password that was typed in.</summary>
+    public async Task<(HttpStatusCode Status, JsonNode Body)> CompleteAsync(string page, string? origin = null, string? password = null)
     {
         var ticket = TicketPattern().Match(page).Groups[1].Value;
         Remember(ticket);
+        Remember(password);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{_publicUrl}/PocketId/complete")
         {
-            Content = JsonContent.Create(new { ticket, deviceId = DeviceId, deviceName = "Firefox" }),
+            Content = JsonContent.Create(new { ticket, deviceId = DeviceId, deviceName = "Firefox", password }),
         };
         request.Headers.Add("Origin", origin ?? Origin);
         using var response = await _http.SendAsync(request);
