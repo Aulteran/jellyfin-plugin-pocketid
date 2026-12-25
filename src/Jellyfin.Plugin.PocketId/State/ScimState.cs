@@ -81,6 +81,9 @@ public enum ScimProblem
 
     /// <summary>The configured group was deleted, or the Pocket ID client no longer allows it.</summary>
     GroupRemoved,
+
+    /// <summary>There are more people, groups or data than the plugin keeps.</summary>
+    TooMany,
 }
 
 /// <summary>Something that went wrong with SCIM.</summary>

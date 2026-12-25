@@ -239,8 +239,8 @@ public sealed class StateStoreTests : IDisposable
     public void A_lost_file_is_noticed_by_its_backup()
     {
         var store = _folder.OpenStore();
-        store.Update(s => s);
-        store.Update(s => s);
+        store.Update(s => s.WithSetup(Setup("one")));
+        store.Update(s => s.WithSetup(Setup("two")));
         File.Delete(_folder.StateFile);
         Assert.Equal(StoreCondition.Damaged, _folder.OpenStore().Condition);
     }
@@ -253,6 +253,21 @@ public sealed class StateStoreTests : IDisposable
         store.Update(s => s.WithSetup(Setup("two")));
         File.Copy(_folder.StateFile + ".bak", _folder.StateFile, overwrite: true);
         Assert.Equal("one", Assert.Single(_folder.OpenStore().Current.Setups).SetupName);
+    }
+
+    [Fact]
+    public void Nothing_is_written_when_nothing_changes()
+    {
+        var store = _folder.OpenStore();
+        store.Update(s => s.WithSetup(Setup("one")));
+        store.Update(s => s.WithSetup(Setup("two")));
+        var files = new[] { _folder.StateFile, _folder.StateFile + ".bak" };
+        var before = files.Select(f => (File.ReadAllText(f), File.GetLastWriteTimeUtc(f))).ToList();
+        store.Update(s => s);
+        // A new object with the same content.
+        store.Update(s => s with { Setups = [.. s.Setups] });
+        Assert.Equal(before, files.Select(f => (File.ReadAllText(f), File.GetLastWriteTimeUtc(f))));
+        Assert.Equal("one", Assert.Single(System.Text.Json.Nodes.JsonNode.Parse(before[1].Item1)!["Setups"]!.AsArray())!["SetupName"]!.GetValue<string>());
     }
 
     [Fact]
@@ -428,8 +443,8 @@ public sealed class StateStoreTests : IDisposable
 
         var inner = Path.Combine(_folder.Path, "pocketid");
         var store = new StateStore(inner, Microsoft.Extensions.Logging.Abstractions.NullLogger<StateStore>.Instance);
-        store.Update(s => s);
-        store.Update(s => s);
+        store.Update(s => s.WithSetup(Setup("one")));
+        store.Update(s => s.WithSetup(Setup("two")));
         const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         Assert.Equal(Private | UnixFileMode.UserExecute, File.GetUnixFileMode(inner));
         Assert.Equal(2, Directory.GetFiles(inner).Length);

@@ -53,6 +53,7 @@ plain text, because Jellyfin has no protected storage for plugins.
 - **It never overwrites what it does not know.** Before each change it compares the file with what it last read or wrote. If the file was changed,
   replaced or taken away while Jellyfin was running, or one appeared, the condition becomes `ChangedOutside` until a restart.
   If the file just cannot be read at that moment, only this change fails.
+- A change that leaves the content as it is writes neither the file nor the backup.
 - A new field needs a default, or a new `SchemaVersion` with a conversion. Unknown fields are damage.
   Version 2 added SCIM, version 3 the password setting and version 4 the pictures. An older file is converted when it is read; an
   older plugin refuses a newer file.
@@ -422,6 +423,10 @@ If Pocket ID is set to leave groups out, nobody gets access and `GET scim` says 
 
 ### Limits
 
+- 10,000 people, 1,000 groups, and no new entries once `state.json` has 32 MiB (`ScimService`), so whoever has the token cannot fill the disk. A
+  new entry beyond that gets a 507 and `TooMany` is shown to the administrator. Pocket ID goes on with the others. Whoever is
+  there already stays in the list, because Pocket ID acts on it, and can always be changed, closed and removed. The configured
+  group and people with a linked account are never refused.
 - 16 KB per user, 4 MB per group (about 80,000 members), 1000 per page, at most 10 emails.
 - Pocket ID waits 30 seconds for each answer. All new accounts are created while it waits for the answer to
   the group. In the lab that took 0.1 seconds each, so 300 new people at once just fitted. With 450 the first

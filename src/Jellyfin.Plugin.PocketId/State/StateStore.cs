@@ -73,7 +73,13 @@ public sealed class StateStore
     public PocketIdState Current =>
         Condition == StoreCondition.Ready ? _state : throw new StoreUnavailableException(Condition);
 
-    /// <summary>Changes the state. It is on disk when this returns; if writing fails, nothing changes.</summary>
+    /// <summary>Gets the size of the file in bytes.</summary>
+    public int Size => _content?.Length ?? 0;
+
+    /// <summary>
+    /// Changes the state. It is on disk when this returns; if writing fails, nothing changes. A change to the
+    /// same content writes nothing.
+    /// </summary>
     /// <param name="change">Makes the new state from the current one.</param>
     /// <exception cref="StoreUnavailableException">The file cannot be trusted.</exception>
     /// <exception cref="InvalidOperationException">The new state breaks a rule.</exception>
@@ -85,6 +91,12 @@ public sealed class StateStore
             if (next.FindBrokenRule() is { } broken)
             {
                 throw new InvalidOperationException($"Refused to save: {broken}.");
+            }
+
+            var content = JsonSerializer.SerializeToUtf8Bytes(next, Json);
+            if (content.AsSpan().SequenceEqual(_content))
+            {
+                return;
             }
 
             // The folder can come, go or be replaced while Jellyfin runs, for example when its disk does. What is there now
@@ -109,7 +121,6 @@ public sealed class StateStore
                 Replace(_backup, there);
             }
 
-            var content = JsonSerializer.SerializeToUtf8Bytes(next, Json);
             Replace(_file, content);
             _content = content;
             _state = next;

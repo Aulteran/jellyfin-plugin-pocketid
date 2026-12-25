@@ -28,6 +28,16 @@ public sealed class ScimService(
     private const string UserSchema = "urn:ietf:params:scim:schemas:core:2.0:User";
     private const string GroupSchema = "urn:ietf:params:scim:schemas:core:2.0:Group";
     private const int MaxPageSize = 1000;
+
+    /// <summary>The most people, in the group or not. Far more than a home or a club has.</summary>
+    internal const int MaxUsers = 10_000;
+
+    /// <summary>The most groups.</summary>
+    internal const int MaxGroups = 1_000;
+
+    /// <summary>The largest file with the plugin's data. Every change writes it, and 10,000 usual people need about 8 MB.</summary>
+    internal const int MaxSize = 32 * 1024 * 1024;
+
     private static readonly TimeSpan ContactPrecision = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan SeenPrecision = TimeSpan.FromDays(1);
     private static readonly TimeSpan UnlinkedLifetime = TimeSpan.FromDays(30);
@@ -241,6 +251,13 @@ public sealed class ScimService(
             && JsonElement.DeepEquals(known.Data, received.Data)
             ? known
             : new ScimUser { Person = person, Active = received.Active, Data = received.Data, SeenAt = now };
+
+        // Pocket ID goes on with the others, so nobody who is there already is left out: they can still be changed and removed.
+        if (known is null && store.Current.LinkOf(person) is null && (store.Current.Scim.Users.Length >= MaxUsers || store.Size >= MaxSize))
+        {
+            throw TooMany();
+        }
+
         var wasKnown = await accounts.ReceiveUserAsync(user).ConfigureAwait(false);
         return (GetUser(received.ExternalId), !wasKnown);
     }
@@ -254,9 +271,20 @@ public sealed class ScimService(
             DisplayName = received.DisplayName,
             Members = isConfigured ? [] : received.Members,
         };
+
+        // Never the configured one: it takes access away.
+        var groups = store.Current.Scim.Groups;
+        var known = groups.FirstOrDefault(g => g.Id == group.Id);
+        if (!isConfigured && ((known is null && groups.Length >= MaxGroups)
+            || (store.Size >= MaxSize && (known is null || group.Members.Length > known.Members.Length))))
+        {
+            throw TooMany();
+        }
+
         store.Update(s => s with
         {
-            Scim = s.Scim with { Groups = s.Scim.Groups.RemoveAll(g => g.Id == group.Id).Add(group) },
+            // In its old place, so that nothing is written if it is the same.
+            Scim = s.Scim with { Groups = known is null ? s.Scim.Groups.Add(group) : s.Scim.Groups.Replace(known, group) },
         });
         if (isConfigured)
         {
@@ -335,6 +363,9 @@ public sealed class ScimService(
             throw NotAll();
         }
     }
+
+    private static ScimException TooMany() =>
+        new(507, null, "There are too many people, groups or members. Allow the client only the group for Jellyfin.", ScimProblem.TooMany);
 
     private static ScimException NotAll() => new(500, null, "Not everything could be done.", ScimProblem.Failed);
 

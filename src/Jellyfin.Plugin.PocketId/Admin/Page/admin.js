@@ -24,6 +24,7 @@ const scimProblems = {
     BadRequest: 'Pocket ID sent something that the plugin does not understand.',
     SomeoneWaits: 'Somebody in the group could not get an account and waits for you. See "People waiting for you".',
     GroupsNotSent: 'Pocket ID sent people but no groups, so the plugin cannot see who has access. Restrict the client in Pocket ID to the Jellyfin group.',
+    TooMany: 'Pocket ID has more people, groups or members than the plugin keeps, so it refused new ones. Everybody who was there before still works. Restrict the client in Pocket ID to the Jellyfin group.',
     GroupRemoved: 'The chosen group was deleted in Pocket ID, or the client there does not allow it any more.'
 };
 

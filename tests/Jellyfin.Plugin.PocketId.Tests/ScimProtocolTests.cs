@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Scim;
 using Jellyfin.Plugin.PocketId.State;
 using Jellyfin.Plugin.PocketId.Tests.Support;
 
@@ -66,6 +68,82 @@ public sealed class ScimProtocolTests : HostTest
             Assert.Equal(TimeSpan.FromMilliseconds(500), Host.Clock.Waits.Last());
             return await response.Content.ReadAsStringAsync();
         }
+    }
+
+    [Fact]
+    public async Task When_there_are_too_many_people_only_new_ones_are_refused()
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        Host.Issuer.Username = "someone";
+        await Browser.SignInAsync(); // Has an account, and has not been sent yet.
+        FillUsers(ScimService.MaxUsers - 1);
+        var bob = Alice with { Id = "id-bob", Username = "bob" };
+        Assert.Equal(HttpStatusCode.Created, (await PostUserAsync(bob)).Status);
+
+        var (status, body) = await PostUserAsync(Alice with { Id = "id-carol", Username = "carol" });
+        Assert.Equal(HttpStatusCode.InsufficientStorage, status);
+        Assert.Equal("507", (string?)body!["status"]);
+        Assert.Equal(ScimProblem.TooMany, Host.Store.Current.Scim.LastFailure!.Problem);
+        Assert.Equal(ScimService.MaxUsers, Host.Store.Current.Scim.Users.Length);
+
+        // Everybody who is there is still listed, and can be changed, closed and removed.
+        var listed = (await pocketId.SendAsync(HttpMethod.Get, "Users", null)).Body!;
+        Assert.Contains(listed["Resources"]!.AsArray(), r => (string?)r!["id"] == Alice.Id);
+        Assert.Equal(HttpStatusCode.OK, (await PostUserAsync(bob with { FirstName = "Robert" })).Status);
+        Assert.Equal(HttpStatusCode.Created, (await PostUserAsync(Alice with { Id = Host.Issuer.Subject, Username = "someone" })).Status);
+        var off = FakePocketIdSync.UserPayload(Alice with { Disabled = true });
+        Assert.Equal(HttpStatusCode.OK, (await pocketId.SendAsync(HttpMethod.Put, "Users/" + Alice.Id, off)).Status);
+        Assert.True(Host.Jellyfin.FindByName("alice")!.IsDisabled);
+        Assert.Equal(HttpStatusCode.NoContent, (await pocketId.SendAsync(HttpMethod.Delete, "Users/" + Alice.Id, null)).Status);
+
+        Task<(HttpStatusCode Status, JsonNode? Body)> PostUserAsync(SyncUser user) =>
+            pocketId.SendAsync(HttpMethod.Post, "Users", FakePocketIdSync.UserPayload(user));
+    }
+
+    [Fact]
+    public async Task When_there_are_too_many_groups_the_chosen_one_still_works()
+    {
+        using var pocketId = Host.NewSync();
+        Host.Store.Update(s => s with
+        {
+            Scim = s.Scim with { Groups = [.. Enumerable.Range(0, ScimService.MaxGroups).Select(i => new ScimGroup { Id = $"g-{i}", DisplayName = "x", Members = [] })] },
+        });
+        Assert.Equal(HttpStatusCode.InsufficientStorage, await PostAsync("another"));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("g-1", "a", "b"));
+        pocketId.Add(Alice);
+        await pocketId.SendAsync(HttpMethod.Post, "Users", FakePocketIdSync.UserPayload(Alice));
+        Assert.Equal(HttpStatusCode.Created, await PostAsync(PluginHost.GroupId, Alice.Id));
+        Assert.NotNull(Host.Jellyfin.FindByName("alice"));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(PluginHost.GroupId));
+        Assert.True(Host.Jellyfin.FindByName("alice")!.IsDisabled);
+
+        async Task<HttpStatusCode> PostAsync(string id, params string[] members) =>
+            (await pocketId.SendAsync(HttpMethod.Post, "Groups", FakePocketIdSync.GroupPayload(id, "Family", members))).Status;
+    }
+
+    [Fact]
+    public async Task When_the_stored_data_is_very_large_nothing_makes_it_larger()
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        var many = Enumerable.Range(0, 1_000_000).Select(i => i.ToString("D36", System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        Host.Store.Update(s => s with
+        {
+            Scim = s.Scim with { Groups = s.Scim.Groups.Add(new ScimGroup { Id = "large", DisplayName = "x", Members = [.. many] }) },
+        });
+        Assert.InRange(Host.Store.Size, ScimService.MaxSize, int.MaxValue);
+        Assert.Equal(HttpStatusCode.InsufficientStorage, await PostAsync("Users", FakePocketIdSync.UserPayload(Alice with { Id = "id-bob" })));
+        Assert.Equal(HttpStatusCode.InsufficientStorage, await PostAsync("Groups", FakePocketIdSync.GroupPayload("another", "x", [])));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("Users", FakePocketIdSync.UserPayload(Alice with { FirstName = "New" })));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("Groups", FakePocketIdSync.GroupPayload(PluginHost.GroupId, "Family", [])));
+        Assert.True(Host.Jellyfin.FindByName("alice")!.IsDisabled);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("Groups", FakePocketIdSync.GroupPayload("large", "x", many[..10])));
+        Assert.Equal(HttpStatusCode.Created, await PostAsync("Users", FakePocketIdSync.UserPayload(Alice with { Id = "id-bob" })));
+
+        async Task<HttpStatusCode> PostAsync(string path, JsonNode body) => (await pocketId.SendAsync(HttpMethod.Post, path, body)).Status;
     }
 
     [Fact]
@@ -388,4 +466,18 @@ public sealed class ScimProtocolTests : HostTest
         using var response = await Browser.SendAsync(method, "/PocketId/admin/" + path, null, PluginHost.ApiKey);
         return response.StatusCode;
     }
+
+    private void FillUsers(int count) => Host.Store.Update(s => s with
+    {
+        Scim = s.Scim with
+        {
+            Users = [.. s.Scim.Users, .. Enumerable.Range(0, count - s.Scim.Users.Length).Select(i => new ScimUser
+            {
+                Person = new PersonKey(Host.Issuer.Issuer, $"id-{i}"),
+                Active = true,
+                Data = s.Scim.Users[0].Data,
+                SeenAt = Host.Clock.GetUtcNow(),
+            })],
+        },
+    });
 }
