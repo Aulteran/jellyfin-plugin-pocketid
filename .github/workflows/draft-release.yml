@@ -1,0 +1,93 @@
+name: Draft a release
+
+# Only a person can start this. It makes a draft, which nobody else can see. A person publishes it. See docs/RELEASING.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: draft-release
+
+jobs:
+  build:
+    if: github.ref_name == github.event.repository.default_branch
+    uses: ./.github/workflows/build.yml
+
+  check:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: package
+          path: artifacts
+      - name: Refuse if the version, the changelog and the package do not agree
+        id: check
+        run: |
+          version="$(python3 scripts/release.py check artifacts/pocketid_*.zip)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Refuse if this version has a tag
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          tags="$(gh api "repos/$GH_REPO/git/matching-refs/tags/v$VERSION" --jq '.[].ref')"
+          if grep -qxF "refs/tags/v$VERSION" <<< "$tags"; then
+            echo "::error::The tag v$VERSION exists already."
+            exit 1
+          fi
+      - name: Write the repository file and the notes
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          mkdir previous
+          published="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')"
+          if [ -n "$published" ]; then
+            gh release download "$published" --pattern repository.json --dir previous
+          fi
+          python3 scripts/release.py repository artifacts/pocketid_*.zip \
+            --url "$GITHUB_SERVER_URL/$GH_REPO/releases/download/v$VERSION/pocketid_$VERSION.0.zip" \
+            ${published:+--previous previous/repository.json} --output artifacts/repository.json
+          python3 scripts/release.py notes artifacts/pocketid_*.zip --output artifacts/notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release
+          path: artifacts/*
+          if-no-files-found: error
+
+  draft:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that may write. It runs nothing from the repository and only hands over the finished files.
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Refuse if there is a draft of this version
+        run: |
+          drafts="$(gh release list --limit 100 --json tagName --jq '.[].tagName')"
+          if grep -qxF "v$VERSION" <<< "$drafts"; then
+            echo "::error::There is a release or a draft for v$VERSION already. Look at it, and delete the draft if it is not needed."
+            exit 1
+          fi
+      - name: Make the draft
+        run: |
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" \
+            --notes-file release/notes.md release/pocketid_*.zip release/pocketid_*.zip.md5 release/repository.json

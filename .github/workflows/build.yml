@@ -1,0 +1,43 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_call:  # The release workflow uses the same steps.
+
+# Enough for every step, and pull requests from forks never get more.
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Test the scripts
+        run: python3 scripts/test_scripts.py -v
+      - name: Restore exactly the packages in the lock files
+        run: dotnet restore Jellyfin.Plugin.PocketId.slnx --locked-mode
+      - name: Build, with warnings as errors
+        run: dotnet build Jellyfin.Plugin.PocketId.slnx --no-restore -c Release
+      - name: Run the unit tests
+        run: dotnet test tests/Jellyfin.Plugin.PocketId.Tests --no-build -c Release -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Package
+        run: |
+          dotnet publish src/Jellyfin.Plugin.PocketId --no-build -c Release -o artifacts/publish
+          python3 scripts/package.py artifacts/publish artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: package
+          path: artifacts/pocketid_*.zip*
+          if-no-files-found: error

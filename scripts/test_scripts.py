@@ -338,5 +338,59 @@ class PackageCase(unittest.TestCase):
                 release.repository(archive, wrong, previous)
 
 
+class WorkflowCase(unittest.TestCase):
+    """Rules for .github/workflows that are easy to break by a small change."""
+
+    def workflows(self):
+        files = sorted((package.REPO / ".github" / "workflows").glob("*"))
+        self.assertEqual([f.name for f in files], ["build.yml", "draft-release.yml"])
+        return {f.name: f.read_text(encoding="utf-8") for f in files}
+
+    def test_only_actions_by_GitHub_pinned_to_a_commit(self):
+        for name, text in self.workflows().items():
+            for used in re.findall(r"uses:(.*)", text):
+                with self.subTest(name, used=used):
+                    self.assertRegex(used, r"^ (\./\.github/workflows/build\.yml|actions/[a-z-]+@[0-9a-f]{40}  # v\d+\.\d+\.\d+)$")
+
+    def test_nobody_gets_more_rights_than_needed(self):
+        texts = self.workflows()
+        for name, text in texts.items():
+            with self.subTest(name):
+                self.assertIn("\npermissions:\n  contents: read\n", text)
+                self.assertNotIn("pull_request_target", text)
+                self.assertNotIn("workflow_run", text)
+                self.assertNotIn("secrets", text)
+                self.assertEqual(text.count("actions/checkout@"), text.count("persist-credentials: false"))
+        self.assertEqual(re.findall(r"\S+: write", "".join(texts.values())), ["contents: write"])
+        # The job that may write is the last one, does not check out the source and starts by hand only.
+        last = texts["draft-release.yml"].partition("\n  draft:\n")[2]
+        self.assertIn("contents: write", last)
+        self.assertNotIn("checkout", last)
+        self.assertNotIn("python", last)
+        self.assertRegex(texts["draft-release.yml"], r"\non:\n  workflow_dispatch:\n\npermissions:")
+
+    def test_a_release_is_only_ever_a_draft(self):
+        text = self.workflows()["draft-release.yml"]
+        self.assertEqual(re.findall(r"gh release (?:create|edit|upload|delete).*", text),
+                         ['gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" \\'])
+
+    def test_no_value_is_put_into_a_command_by_the_workflow_itself(self):
+        # ${{ }} in a command is replaced before the shell reads it, so a branch's name could be a command.
+        for name, text in self.workflows().items():
+            commands, indent = [], None
+            for line in text.splitlines():
+                depth = len(line) - len(line.lstrip())
+                if re.match(r"\s*(- )?run:", line):
+                    indent = depth
+                    commands.append(line)
+                elif indent is not None and (not line.strip() or depth > indent):
+                    commands.append(line)
+                else:
+                    indent = None
+            with self.subTest(name):
+                self.assertGreater(len(commands), 5)
+                self.assertNotIn("${{", "\n".join(commands))
+
+
 if __name__ == "__main__":
     unittest.main()
