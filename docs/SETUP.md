@@ -20,9 +20,7 @@ You need:
   HTTP works only for `localhost`.
 - **Both servers can reach each other** at these addresses. Jellyfin asks Pocket ID about sign-ins, and Pocket
   ID tells Jellyfin about people.
-- **The plugin**, installed in Jellyfin. To build it from this repository, see [The lab](LAB.md). Unpack the zip
-  into a new folder `PocketId_<version>` in Jellyfin's plugins folder, for example
-  `/config/plugins/PocketId_1.0.0.0` in a container, and restart Jellyfin.
+- **The plugin**, installed in Jellyfin. See [Installing and updating](INSTALL.md).
 
 ## 1. Choose a recovery administrator
 
