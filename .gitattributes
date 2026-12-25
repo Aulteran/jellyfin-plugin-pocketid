@@ -1,0 +1,4 @@
+* text=auto eol=lf
+
+# Other people's texts stay byte for byte as they were published.
+licenses/* -text

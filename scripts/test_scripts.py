@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Safety tests for lab.py and package.py. Needs no servers, only temporary folders."""
+"""Tests for the scripts, the package and the workflows. Needs no servers, only temporary folders."""
 
 import contextlib
+import datetime
+import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab as lab_module  # noqa: E402
 import package  # noqa: E402
+import release  # noqa: E402
 from lab import Lab, LabError  # noqa: E402
 
 
@@ -183,8 +189,32 @@ class PackageCase(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
+        self.version = package.read_meta()["version"]
+        # The versions come from the lock file, so a changed dependency fails here before anything is built.
+        locked = json.loads((package.PROJECT / "packages.lock.json").read_text(encoding="utf-8"))["dependencies"]["net10.0"]
+        self.libraries = {}
         for name in package.read_meta()["assemblies"]:
-            (self.folder / name).write_text(name)
+            library = name[:-len(".dll")]
+            version = self.version if library == package.NAME else locked[library]["resolved"]
+            self.libraries[f"{library}/{version}"] = {"runtime": {f"lib/net10.0/{name}": {}}}
+            (self.folder / name).write_text(f"{name} {version}+0123456789")
+        self.write_dependencies()
+
+    def write_dependencies(self):
+        (self.folder / f"{package.NAME}.deps.json").write_text(json.dumps({"targets": {"net10.0": self.libraries}}))
+
+    def change(self, name, text):
+        """Use another text in place of one of the repository's files."""
+        file = self.folder / name
+        file.write_text(text, encoding="utf-8")
+        patch = mock.patch.object(package, name, file)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def release(self, date="2026-01-31"):
+        """Build a package whose changelog has a date, as at a release."""
+        self.change("CHANGELOG", f"# Changelog\n\n## {self.version[:-2]} - {date}\n\nWhat is new.\n")
+        return package.build_package(self.folder, self.folder / "out")
 
     def test_the_same_input_gives_the_same_zip(self):
         first = package.build_package(self.folder, self.folder / "a").read_bytes()
@@ -200,6 +230,112 @@ class PackageCase(unittest.TestCase):
         (self.folder / "Duende.IdentityModel.dll").unlink()
         with self.assertRaisesRegex(package.PackageError, "not built"):
             package.select_dlls(self.folder)
+
+    def test_a_new_library_without_a_notice_stops_the_build(self):
+        (self.folder / "New.dll").touch()
+        self.libraries["New/1.0.0"] = {"runtime": {"lib/net10.0/New.dll": {}}}
+        self.write_dependencies()
+        meta = package.read_meta()
+        with mock.patch.object(package, "read_meta", return_value={**meta, "assemblies": [*meta["assemblies"], "New.dll"]}):
+            with self.assertRaisesRegex(package.PackageError, "has New.dll 1.0.0, but .* has None"):
+                package.build_package(self.folder, self.folder / "out")
+        self.assertFalse((self.folder / "out").exists())
+
+    def test_an_updated_library_without_a_new_notice_stops_the_build(self):
+        self.libraries["Duende.IdentityModel/99.0.0"] = self.libraries.pop(
+            next(name for name in self.libraries if name.startswith("Duende.IdentityModel/")))
+        self.write_dependencies()
+        with self.assertRaisesRegex(package.PackageError, "has Duende.IdentityModel.dll 99.0.0"):
+            package.build_package(self.folder, self.folder / "out")
+
+    def test_a_notice_without_a_library_or_a_text_stops_the_build(self):
+        text = package.NOTICES.read_text(encoding="utf-8")
+        for wrong, message in (
+                (text + "\n| Old.dll | 1.0 | MIT | <https://example.com> |\n", "names Old.dll"),
+                (text.replace("(licenses/Apache-2.0.txt)", "(elsewhere)"), "differ: .*Apache-2.0.txt"),
+                (text + "\n[x](licenses/None.txt)\n", "differ: .*None.txt")):
+            with self.subTest(message):
+                self.change("NOTICES", wrong)
+                with self.assertRaisesRegex(package.PackageError, message):
+                    package.check_notices(self.folder)
+
+    def test_the_licences_are_complete_and_unchanged(self):
+        # From https://www.gnu.org/licenses/gpl-3.0.txt and https://www.apache.org/licenses/LICENSE-2.0.txt.
+        for name, expected in (
+                ("GPL-3.0.txt", "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"),
+                ("Apache-2.0.txt", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30")):
+            self.assertEqual(hashlib.sha256((package.LICENSES / name).read_bytes()).hexdigest(), expected)
+
+    def test_the_zip_has_the_licences_and_the_changelog(self):
+        with zipfile.ZipFile(package.build_package(self.folder, self.folder / "out")) as zipped:
+            names = zipped.namelist()
+            meta = json.loads(zipped.read("meta.json"))
+        for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "licenses/GPL-3.0.txt", "licenses/Apache-2.0.txt"):
+            self.assertIn(name, names)
+        self.assertEqual(meta["changelog"], package.read_changelog()[2])
+        self.assertNotIn("changelog", package.read_meta(), "CHANGELOG.md is the only place for it.")
+
+    def test_every_place_has_the_same_version(self):
+        self.assertEqual(package.check_version(), self.version)
+        guides = "".join(f.read_text(encoding="utf-8") for f in (package.REPO / "docs").glob("*.md"))
+        named = set(re.findall(r"(?:PocketId_|pocketid_|\(unofficial\)_)(\d+(?:\.\d+)+)", guides))
+        self.assertEqual(named, {self.version})
+        # Everything that is compiled takes it from meta.json. MetadataTests compares the result.
+        self.assertNotRegex((package.REPO / "Directory.Build.props").read_text(encoding="utf-8"), r"<Version>\d")
+
+    def test_a_different_version_in_the_changelog_stops_the_build(self):
+        self.change("CHANGELOG", "# Changelog\n\n## 7.0.0 - 2026-01-31\n\nText.\n")
+        with self.assertRaisesRegex(package.PackageError, "newest entry in CHANGELOG.md is 7.0.0"):
+            package.build_package(self.folder, self.folder / "out")
+
+    def test_the_changelog_is_read(self):
+        read = package.read_changelog("# Changelog\n\n## 2.0.0 - 2026-02-28\n\nNew.\n\n## 1.0.0 - 2026-01-31\n\nOld.\n")
+        self.assertEqual(read, ("2.0.0", datetime.date(2026, 2, 28), "New."))
+        self.assertIsNone(package.read_changelog("## 1.0.0 - not released yet\n\nText.")[1])
+        for wrong in ("", "# Changelog", "## 1.0.0\n\nText.", "## 1.0.0 - soon\n\nText.", "## 1.0.0 - 2026-02-30\n\nText.",
+                      "## 1.0.0 - 2026-01-31\n\n## 0.9.0 - 2026-01-01\n\nText."):
+            with self.subTest(wrong), self.assertRaises(package.PackageError):
+                package.read_changelog(wrong)
+
+    def test_only_a_package_with_a_date_that_fits_this_source_can_be_released(self):
+        archive = package.build_package(self.folder, self.folder / "out")
+        if package.read_changelog()[1] is None:
+            with self.assertRaisesRegex(package.PackageError, "not released yet"):
+                release.check(archive)
+        old = self.folder / "old" / archive.name
+        old.parent.mkdir()
+        shutil.copy(archive, old)
+        self.assertEqual(release.check(self.release()), self.version[:-2])
+        with self.assertRaisesRegex(package.PackageError, "is not the one of this source"):
+            release.check(old)
+        renamed = self.folder / "pocketid_9.9.9.9.zip"
+        shutil.copy(self.release(), renamed)
+        with self.assertRaisesRegex(package.PackageError, "called pocketid_9.9.9.9.zip"):
+            release.check(renamed)
+        (self.folder / f"{package.NAME}.dll").write_text("9.9.9.9+0123456789")
+        with self.assertRaisesRegex(package.PackageError, "does not have version"):
+            release.check(self.release())
+
+    def test_the_repository_file_is_what_Jellyfin_reads(self):
+        archive = self.release()
+        url = f"https://example.com/v1/pocketid_{self.version}.zip"
+        [entry] = release.repository(archive, url)
+        self.assertEqual(entry["guid"], package.read_meta()["guid"])
+        self.assertEqual(entry["versions"], [{
+            "version": self.version, "changelog": "What is new.", "targetAbi": package.read_meta()["targetAbi"], "sourceUrl": url,
+            "checksum": hashlib.md5(archive.read_bytes()).hexdigest(), "timestamp": "2026-01-31T00:00:00Z"}])
+
+        older = {**entry["versions"][0], "version": "0.9.10.0"}
+        [both] = release.repository(archive, url, [{**entry, "versions": [older]}])
+        self.assertEqual([v["version"] for v in both["versions"]], [self.version, "0.9.10.0"])
+        for wrong, previous, message in (
+                (url, [entry], "already has"),
+                (url, [{**entry, "guid": "other"}], "not one of this plugin"),
+                (url, [], "not one of this plugin"),
+                ("http://example.com/a.zip", None, "https"),
+                ("https://example.com/a", None, "end in .zip")):
+            with self.subTest(message), self.assertRaisesRegex(package.PackageError, message):
+                release.repository(archive, wrong, previous)
 
 
 if __name__ == "__main__":

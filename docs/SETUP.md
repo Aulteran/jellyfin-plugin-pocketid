@@ -22,7 +22,7 @@ You need:
   ID tells Jellyfin about people.
 - **The plugin**, installed in Jellyfin. To build it from this repository, see [The lab](LAB.md). Unpack the zip
   into a new folder `PocketId_<version>` in Jellyfin's plugins folder, for example
-  `/config/plugins/PocketId_0.1.0.0` in a container, and restart Jellyfin.
+  `/config/plugins/PocketId_1.0.0.0` in a container, and restart Jellyfin.
 
 ## 1. Choose a recovery administrator
 
