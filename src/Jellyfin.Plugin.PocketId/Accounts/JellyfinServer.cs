@@ -4,12 +4,15 @@ using Jellyfin.Data.Queries;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Entities.Security;
 using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Branding;
 using MediaBrowser.Model.Cryptography;
 
 namespace Jellyfin.Plugin.PocketId.Accounts;
@@ -21,14 +24,18 @@ namespace Jellyfin.Plugin.PocketId.Accounts;
 /// <param name="network">Jellyfin's network rules.</param>
 /// <param name="crypto">Jellyfin's password hashing.</param>
 /// <param name="host">The server.</param>
+/// <param name="configuration">Jellyfin's settings.</param>
 public sealed class JellyfinServer(
     IUserManager users,
     ISessionManager sessions,
     IDeviceManager devices,
     INetworkManager network,
     ICryptoProvider crypto,
-    IServerApplicationHost host) : IJellyfinServer
+    IServerApplicationHost host,
+    IServerConfigurationManager configuration) : IJellyfinServer
 {
+    private const string Branding = "branding";
+
     /// <inheritdoc />
     public JellyfinUser? Find(Guid id) => id == Guid.Empty ? null : Describe(users.GetUserById(id));
 
@@ -130,6 +137,28 @@ public sealed class JellyfinServer(
 
     /// <inheritdoc />
     public Task EndAllSessionsAsync(Guid userId) => sessions.RevokeUserTokens(userId, string.Empty);
+
+    /// <inheritdoc />
+    public Version GetVersion() => host.ApplicationVersion;
+
+    /// <inheritdoc />
+    public string? GetLoginText() => configuration.GetConfiguration<BrandingOptions>(Branding).LoginDisclaimer;
+
+    /// <inheritdoc />
+    public void SetLoginText(string? text)
+    {
+        // A copy, because Jellyfin goes on using the object it handed out even if saving fails. With every property, also
+        // one that a later version adds.
+        var old = configuration.GetConfiguration<BrandingOptions>(Branding);
+        var changed = new BrandingOptions();
+        foreach (var property in typeof(BrandingOptions).GetProperties().Where(p => p is { CanRead: true, CanWrite: true }))
+        {
+            property.SetValue(changed, property.GetValue(old));
+        }
+
+        changed.LoginDisclaimer = text;
+        configuration.SaveConfiguration(Branding, changed);
+    }
 
     private static JellyfinUser? Describe(User? user) => user is null ? null : new JellyfinUser(
         user.Id,

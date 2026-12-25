@@ -90,6 +90,16 @@ public static partial class SettingsRules
         return settings is not null;
     }
 
+    /// <summary>Checks Pocket ID's address alone.</summary>
+    /// <param name="value">What the administrator typed.</param>
+    /// <param name="problems">What is wrong, by field name.</param>
+    /// <returns>The tidied address, or null.</returns>
+    public static string? CheckIssuerUrl(string? value, out Dictionary<string, string> problems)
+    {
+        problems = [];
+        return CheckUrl(value, "issuerUrl", problems);
+    }
+
     /// <summary>Checks a Pocket ID user or group ID that is used in SCIM addresses. Pocket ID uses UUIDs.</summary>
     /// <param name="id">The ID.</param>
     /// <returns>Whether it can be used.</returns>

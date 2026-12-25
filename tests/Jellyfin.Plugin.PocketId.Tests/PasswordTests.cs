@@ -484,7 +484,9 @@ public sealed class PasswordTests : HostTest
             await Task.Delay(5);
         }
 
-        var logout = Host.Accounts.UnlinkAsync(Guid.NewGuid()).ContinueWith(_ => order.Enqueue("other work"), TaskScheduler.Default);
+        // Noted at once: on a busy machine, all the other changes can be done before a queued task gets its turn.
+        var logout = Host.Accounts.UnlinkAsync(Guid.NewGuid()).ContinueWith(
+            _ => order.Enqueue("other work"), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         await Task.Delay(50);
         gate.Set();
         await Task.WhenAll(all, logout);

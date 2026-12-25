@@ -42,6 +42,10 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
     public static readonly Refusal RecoveryAdminNeeded = new(
         409, "recovery_admin_needed", "Not possible", "This user is the recovery administrator, the only one who can use a password now. Choose another one, or allow passwords, first.");
 
+    /// <summary>Somebody edited the login button, so it is not the plugin's to change.</summary>
+    public static readonly Refusal ButtonEdited = new(
+        409, "button_edited", "Changed by hand", "Somebody changed the button in Jellyfin's login text, so the plugin leaves it alone. Remove it there first, under Dashboard, Branding.");
+
     /// <summary>Explains an exception.</summary>
     /// <param name="exception">The exception.</param>
     /// <returns>The refusal, or null if it is not an expected one.</returns>
@@ -57,6 +61,7 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
             403, "not_trusted", "Not signed in", "Jellyfin could not confirm the answer from Pocket ID. Please start again."),
         SignInRefusedException refused => From(refused.Refusal),
         AccountProblemException problem => From(problem.Problem),
+        Admin.LoginButtonEditedException => ButtonEdited,
         _ => null,
     };
 
@@ -74,7 +79,7 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
     private static Refusal From(AccountProblem problem) => problem switch
     {
         AccountProblem.Waiting => new(
-            409, "waiting", "An administrator has to help", "Your username is already used by another Jellyfin account, or Jellyfin does not allow it. Nothing was changed. If the account is yours, sign in to it with your password and link it, or ask the administrator."),
+            409, "waiting", "An administrator has to help", "Your username is already used by another Jellyfin account, or Jellyfin does not allow it. Nothing was changed. Ask the administrator. If the other account is yours, they can link the two."),
         AccountProblem.AccountDisabled => new(
             403, "account_disabled", "Account disabled", "Your Jellyfin account is disabled. Ask the administrator."),
         AccountProblem.UserNotFound => new(

@@ -67,6 +67,16 @@ for every new Jellyfin version:
 Done on 2026-12-25 in a Chromium browser: steps 1 to 3 with Jellyfin 12.0, steps 2 to 4 with 12.4 (there
 opening the home page). Not tried: Safari, Firefox, a phone, HTTPS behind a proxy.
 
+The admin page's script does not run in an automated test either. Do this after a change in `Admin/Page` or `LoginButton.cs`,
+and for every new Jellyfin version:
+
+1. Run `lab.py all` and open Dashboard, Pocket ID, as `lab-recovery`. Look at it in 375x812 and on a wide screen, in a dark and a light theme.
+   Nothing may be cut off or scroll sideways.
+2. Create the SCIM token, type something as the client secret, go to another page and back. Both must be gone.
+3. Open a confirmation. Escape must close it without doing anything.
+4. In Pocket ID, give the client a second group whose friendly name is `<img src=x onerror=alert(1)>`, and sync. The page must show it as text.
+5. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
+
 ## Helpers
 
 These are in `tests/Jellyfin.Plugin.PocketId.Testing`.

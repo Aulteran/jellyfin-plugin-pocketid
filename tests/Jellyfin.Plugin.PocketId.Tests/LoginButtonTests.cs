@@ -1,0 +1,69 @@
+using Jellyfin.Plugin.PocketId.Admin;
+
+namespace Jellyfin.Plugin.PocketId.Tests;
+
+/// <summary>The login text belongs to the administrator. Only the plugin's own line in it is the plugin's.</summary>
+public sealed class LoginButtonTests
+{
+    private const string Url = "https://example.com";
+    private static readonly string Button = LoginButton.Create(Url);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Welcome")]
+    [InlineData("\n\nWelcome\n")]
+    [InlineData("# Welcome\r\n\r\n- one\r\n- two\r\n")]
+    [InlineData("<form action=\"https://example.com/search\"><button type=\"submit\">Search</button></form>")]
+    [InlineData("    code <!-- comment -->")]
+    public void Adding_and_removing_leaves_the_text_as_it_was(string text)
+    {
+        var added = LoginButton.Add(text, Url);
+        Assert.StartsWith(Button, added, StringComparison.Ordinal);
+        Assert.EndsWith(text, added, StringComparison.Ordinal);
+        Assert.Equal(LoginButtonState.Current, LoginButton.Describe(added, Url));
+        Assert.Equal(added, LoginButton.Add(added, Url));
+        Assert.Equal(text, LoginButton.Remove(added));
+        Assert.Equal(text, LoginButton.Remove(text));
+    }
+
+    [Fact]
+    public void Text_that_was_changed_around_the_button_stays()
+    {
+        // Moved to the middle, with a browser's line endings, and with another address.
+        var old = LoginButton.Create("https://old.example.com");
+        var text = $"Before\r\n\r\n{old}\r\n\r\nAfter";
+        Assert.Equal(LoginButtonState.OldAddress, LoginButton.Describe(text, Url));
+        Assert.Equal($"Before\r\n\r\n{Button}\r\n\r\nAfter", LoginButton.Add(text, Url));
+        Assert.Equal("Before\r\n\r\nAfter", LoginButton.Remove(text));
+        Assert.Equal("Before ", LoginButton.Remove("Before " + Button));
+    }
+
+    [Fact]
+    public void A_button_that_somebody_edited_is_left_alone()
+    {
+        foreach (var text in new[]
+        {
+            Button.Replace("Sign in with Pocket ID", "Family login", StringComparison.Ordinal),
+            Button.Replace("method=\"get\"", "method=\"get\" target=\"_blank\"", StringComparison.Ordinal),
+            Button.Replace("</form>", string.Empty, StringComparison.Ordinal),
+            Button.Replace("raised", "raised big", StringComparison.Ordinal),
+            Button + "\n\n" + Button,
+            Button + "\n\n[Sign in](https://example.com/PocketId/start)",
+            "<a href=\"/pocketid/start\">Sign in</a>",
+        })
+        {
+            Assert.Equal(LoginButtonState.Edited, LoginButton.Describe(text, Url));
+            Assert.Throws<LoginButtonEditedException>(() => LoginButton.Add(text, Url));
+            Assert.Throws<LoginButtonEditedException>(() => LoginButton.Remove(text));
+        }
+    }
+
+    [Fact]
+    public void The_address_cannot_leave_its_attribute()
+    {
+        var button = LoginButton.Create("https://example.com/a\"><script>'&");
+        Assert.DoesNotContain("<script", button, StringComparison.Ordinal);
+        Assert.Equal(2, button.Split("<form").Length);
+        Assert.DoesNotContain('\n', button);
+    }
+}

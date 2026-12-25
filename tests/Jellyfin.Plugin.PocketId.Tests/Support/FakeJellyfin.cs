@@ -29,6 +29,10 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     public List<ClientDevice> Devices { get; } = [];
 
+    public Version Version { get; set; } = new(12, 0, 0);
+
+    public string? LoginText { get; set; }
+
     public int TokenCount
     {
         get
@@ -120,6 +124,12 @@ internal sealed class FakeJellyfin : IJellyfinServer
     }
 
     public IReadOnlyList<JellyfinUser> GetUsers() => Users;
+
+    public Version GetVersion() => Version;
+
+    public string? GetLoginText() => LoginText;
+
+    public void SetLoginText(string? text) => LoginText = text;
 
     /// <summary>Does not count as a change of the "disabled" setting, as in the real one.</summary>
     public Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword) =>

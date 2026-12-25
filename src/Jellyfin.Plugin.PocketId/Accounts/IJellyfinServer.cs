@@ -136,4 +136,16 @@ public interface IJellyfinServer
     /// <param name="userId">The user ID.</param>
     /// <returns>A task.</returns>
     Task EndAllSessionsAsync(Guid userId);
+
+    /// <summary>Gets the version of the running server.</summary>
+    /// <returns>The version.</returns>
+    Version GetVersion();
+
+    /// <summary>Gets the text on Jellyfin's login page: Markdown with HTML.</summary>
+    /// <returns>The text, or null.</returns>
+    string? GetLoginText();
+
+    /// <summary>Replaces the text on Jellyfin's login page, and nothing else of its branding.</summary>
+    /// <param name="text">The text, or null for none.</param>
+    void SetLoginText(string? text);
 }

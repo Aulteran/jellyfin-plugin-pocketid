@@ -15,11 +15,22 @@ namespace Jellyfin.Plugin.PocketId.Admin;
 /// <param name="store">The stored state.</param>
 /// <param name="accounts">The accounts.</param>
 /// <param name="scim">The SCIM token.</param>
+/// <param name="server">Jellyfin.</param>
+/// <param name="warnings">The warnings.</param>
+/// <param name="connection">The connection test.</param>
+/// <param name="button">The login button.</param>
 /// <param name="logger">The logger.</param>
 [Route("PocketId/admin")]
 [SecureResponse]
 public sealed class AdminController(
-    StateStore store, AccountService accounts, ScimAccess scim, ILogger<AdminController> logger) : ControllerBase
+    StateStore store,
+    AccountService accounts,
+    ScimAccess scim,
+    IJellyfinServer server,
+    AdminWarnings warnings,
+    ConnectionTest connection,
+    LoginButton button,
+    ILogger<AdminController> logger) : ControllerBase
 {
     /// <summary>Says whether the plugin can work. Answers even when the stored data is damaged.</summary>
     /// <returns>The status.</returns>
@@ -29,6 +40,9 @@ public sealed class AdminController(
     {
         Store = store.Condition.ToString(),
         IsSetUp = store.Condition == StoreCondition.Ready && store.Current.Settings is not null,
+        JellyfinVersion = server.GetVersion().ToString(),
+        LastTestedVersion = Compatibility.LastTested.ToString(),
+        IsNewerThanTested = Compatibility.IsNewerThanTested(server.GetVersion()),
     });
 
     /// <summary>Gets the settings without the client secret.</summary>
@@ -47,6 +61,8 @@ public sealed class AdminController(
             GroupName = settings?.GroupName,
             RecoveryAdminId = settings?.RecoveryAdminId,
             ScimGroupId = settings?.ScimGroupId,
+            CallbackUrl = settings is null ? null : settings.PublicUrl + "/PocketId/callback",
+            LogoutUrl = settings is null ? null : settings.PublicUrl + "/PocketId/backchannel-logout",
         }));
     });
 
@@ -180,25 +196,66 @@ public sealed class AdminController(
     /// <returns>The warnings.</returns>
     [HttpGet("warnings")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    public Task<IActionResult> GetWarnings() => RunAsync(() =>
+    public Task<IActionResult> GetWarnings() => RunAsync(() => Task.FromResult<IActionResult>(Ok(warnings.Find())));
+
+    /// <summary>Lists Jellyfin's users with what the page needs to know about them.</summary>
+    /// <returns>The users.</returns>
+    [HttpGet("users")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetUsers() => RunAsync(() =>
     {
         var state = store.Current;
-        var warnings = state.Links.Where(l => l.AdminKeptSince is not null).Select(l => new WarningEntry
+        return Task.FromResult<IActionResult>(Ok(server.GetUsers().OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(u => new UserEntry
         {
-            Kind = "administratorWithoutAccess",
-            UserId = l.UserId,
-            Username = l.Username,
-            Since = l.AdminKeptSince,
-        });
-        if (state.Passwords.Mode != PasswordMode.Allow && state.Settings?.RecoveryAdminId is { } id && !accounts.IsUsableForRecovery(id))
+            Id = u.Id,
+            Name = u.Name,
+            IsAdministrator = u.IsAdministrator,
+            IsDisabled = u.IsDisabled,
+            IsLinked = state.LinkOf(u.Id) is not null,
+            CanBeRecoveryAdmin = accounts.IsUsableForRecovery(u.Id),
+            NeedsPassword = state.LinkOf(u.Id) is null && state.Settings?.RecoveryAdminId != u.Id,
+        })));
+    });
+
+    /// <summary>Checks that this server can reach Pocket ID. It does not check the client ID or secret.</summary>
+    /// <param name="body">The address, if it is not the stored one.</param>
+    /// <returns>A fixed word for the result, or what is wrong with the address.</returns>
+    [HttpPost("connection-test")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [RequestSizeLimit(4096)]
+    public Task<IActionResult> TestConnection([FromBody] ConnectionRequest? body) => RunAsync(async () =>
+        SettingsRules.CheckIssuerUrl(body?.IssuerUrl ?? store.Current.Settings?.IssuerUrl, out var problems) is { } issuer
+            ? Ok(new { result = (await connection.RunAsync(issuer, HttpContext.RequestAborted).ConfigureAwait(false)).ToString() })
+            : BadRequest(new { errors = problems }));
+
+    /// <summary>Says whether Jellyfin's login page has the button.</summary>
+    /// <returns>The state of the button.</returns>
+    [HttpGet("login-button")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> GetLoginButton() => RunAsync(() => Task.FromResult(DescribeLoginButton()));
+
+    /// <summary>Adds the button to Jellyfin's login page, or corrects its address.</summary>
+    /// <returns>The state of the button.</returns>
+    [HttpPost("login-button")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> AddLoginButton() => RunAsync(() =>
+    {
+        if (store.Current.Settings is { } settings)
         {
-            warnings = warnings.Append(new WarningEntry { Kind = "recoveryAdministratorUnusable", UserId = id });
+            button.Add(settings.PublicUrl);
         }
 
-        return Task.FromResult<IActionResult>(Ok(warnings
-            .Concat(accounts.FindPasswordsPending().Select(u => new WarningEntry { Kind = "passwordSettingPending", UserId = u }))
-            .Concat(accounts.FindPasswordsRefusedElsewhere()
-                .Select(u => new WarningEntry { Kind = "passwordRefusedOutsideSetting", UserId = u }))));
+        return Task.FromResult(DescribeLoginButton());
+    });
+
+    /// <summary>Removes the button from Jellyfin's login page, and nothing else.</summary>
+    /// <returns>The state of the button.</returns>
+    [HttpDelete("login-button")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public Task<IActionResult> RemoveLoginButton() => RunAsync(() =>
+    {
+        button.Remove();
+        return Task.FromResult(DescribeLoginButton());
     });
 
     /// <summary>Says whose password is refused.</summary>
@@ -286,6 +343,14 @@ public sealed class AdminController(
             return Refuse(Refusal.From(exception)!);
         }
     }
+
+    private IActionResult DescribeLoginButton() => store.Current.Settings is { } settings
+        ? Ok(new LoginButtonResponse
+        {
+            State = button.Find(settings.PublicUrl).State.ToString(),
+            Html = LoginButton.Create(settings.PublicUrl),
+        })
+        : Refuse(Refusal.NotSetUp);
 
     private PasswordsResponse DescribePasswords()
     {

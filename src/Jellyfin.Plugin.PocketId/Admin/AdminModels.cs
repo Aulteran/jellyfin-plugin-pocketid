@@ -12,6 +12,18 @@ public sealed class StatusResponse
     /// <summary>Gets a value indicating whether settings are stored.</summary>
     [JsonPropertyName("isSetUp")]
     public required bool IsSetUp { get; init; }
+
+    /// <summary>Gets Jellyfin's version.</summary>
+    [JsonPropertyName("jellyfinVersion")]
+    public required string JellyfinVersion { get; init; }
+
+    /// <summary>Gets the newest Jellyfin version that the plugin was tested with.</summary>
+    [JsonPropertyName("lastTestedVersion")]
+    public required string LastTestedVersion { get; init; }
+
+    /// <summary>Gets a value indicating whether this Jellyfin is newer than that.</summary>
+    [JsonPropertyName("isNewerThanTested")]
+    public required bool IsNewerThanTested { get; init; }
 }
 
 /// <summary>Settings as an administrator sends them.</summary>
@@ -76,6 +88,69 @@ public sealed class SettingsResponse
     /// <summary>Gets the group's ID in Pocket ID. Without it, SCIM gives nobody access.</summary>
     [JsonPropertyName("scimGroupId")]
     public required string? ScimGroupId { get; init; }
+
+    /// <summary>Gets the callback address to enter in Pocket ID.</summary>
+    [JsonPropertyName("callbackUrl")]
+    public required string? CallbackUrl { get; init; }
+
+    /// <summary>Gets the back-channel logout address to enter in Pocket ID.</summary>
+    [JsonPropertyName("logoutUrl")]
+    public required string? LogoutUrl { get; init; }
+}
+
+/// <summary>A Jellyfin user, for the lists on the page.</summary>
+public sealed class UserEntry
+{
+    /// <summary>Gets the Jellyfin user ID.</summary>
+    [JsonPropertyName("id")]
+    public required Guid Id { get; init; }
+
+    /// <summary>Gets the Jellyfin username.</summary>
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    /// <summary>Gets a value indicating whether the user is a Jellyfin administrator.</summary>
+    [JsonPropertyName("isAdministrator")]
+    public required bool IsAdministrator { get; init; }
+
+    /// <summary>Gets a value indicating whether the account is disabled.</summary>
+    [JsonPropertyName("isDisabled")]
+    public required bool IsDisabled { get; init; }
+
+    /// <summary>Gets a value indicating whether the account is linked.</summary>
+    [JsonPropertyName("isLinked")]
+    public required bool IsLinked { get; init; }
+
+    /// <summary>Gets a value indicating whether the user can be the recovery administrator.</summary>
+    [JsonPropertyName("canBeRecoveryAdmin")]
+    public required bool CanBeRecoveryAdmin { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the user could not sign in at all if everyone's password were refused: they are
+    /// not linked, and not the recovery administrator.
+    /// </summary>
+    [JsonPropertyName("needsPassword")]
+    public required bool NeedsPassword { get; init; }
+}
+
+/// <summary>The address to test.</summary>
+public sealed class ConnectionRequest
+{
+    /// <summary>Gets Pocket ID's address, or null for the stored one.</summary>
+    [JsonPropertyName("issuerUrl")]
+    public string? IssuerUrl { get; init; }
+}
+
+/// <summary>The button on Jellyfin's login page.</summary>
+public sealed class LoginButtonResponse
+{
+    /// <summary>Gets the state: None, Current, OldAddress or Edited.</summary>
+    [JsonPropertyName("state")]
+    public required string State { get; init; }
+
+    /// <summary>Gets the HTML for somebody who wants to add it by hand.</summary>
+    [JsonPropertyName("html")]
+    public required string Html { get; init; }
 }
 
 /// <summary>Names a Pocket ID user.</summary>
@@ -157,9 +232,13 @@ public sealed class WarningEntry
     [JsonPropertyName("kind")]
     public required string Kind { get; init; }
 
-    /// <summary>Gets the Jellyfin user ID.</summary>
+    /// <summary>Gets the Jellyfin user ID, if it is about one.</summary>
     [JsonPropertyName("userId")]
-    public required Guid UserId { get; init; }
+    public Guid? UserId { get; init; }
+
+    /// <summary>Gets a number, version or group name that belongs to the warning, if any.</summary>
+    [JsonPropertyName("detail")]
+    public string? Detail { get; init; }
 
     /// <summary>Gets the last known Pocket ID username, if it is about a link.</summary>
     [JsonPropertyName("username")]

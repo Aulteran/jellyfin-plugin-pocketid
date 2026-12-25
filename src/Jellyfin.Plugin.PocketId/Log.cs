@@ -18,6 +18,9 @@ internal static partial class Log
     [LoggerMessage(3, LogLevel.Error, "Could not tidy up Pocket ID accounts after the restart")]
     public static partial void RecoveryFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(4, LogLevel.Warning, "This plugin was tested with Jellyfin up to {Tested}, and this is {Running}. Check that signing in still works, and look for a newer version of the plugin")]
+    public static partial void JellyfinNotTested(ILogger logger, Version tested, Version running);
+
     [LoggerMessage(10, LogLevel.Information, "Jellyfin user {UserId} signed in with Pocket ID")]
     public static partial void SignedIn(ILogger logger, Guid userId);
 

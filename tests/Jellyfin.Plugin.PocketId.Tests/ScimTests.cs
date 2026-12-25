@@ -327,6 +327,8 @@ public sealed class ScimTests : HostTest
         var id = User("alice").Id;
         Host.Jellyfin.Change(id, u => u with { IsAdministrator = true });
         Host.Jellyfin.NewToken(id);
+        // Like the group's name in the settings. Another one is a warning of its own.
+        pocketId.Groups[PluginHost.GroupId] = "Jellyfin users";
         pocketId.Add(Alice with { Groups = [] });
         await SyncAsync(pocketId);
         Assert.True(User("alice") is { IsAdministrator: true, IsDisabled: false });

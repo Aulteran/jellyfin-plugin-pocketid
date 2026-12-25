@@ -3,8 +3,8 @@
 This is an unofficial plugin. It is not part of the Jellyfin or Pocket ID projects.
 
 **State now:** in the lab, people can sign in with Pocket ID, accounts can be linked, Pocket ID can
-create, disable and enable accounts over SCIM and sign people out, and passwords can be refused. There is no
-login button or settings page yet, so it is not ready for use. This page records what is built and what the later
+create, disable and enable accounts over SCIM and sign people out, and passwords can be refused. There is an
+admin page and a login button. It has not been reviewed or released. This page records what is built and what the later
 parts must respect.
 
 ## Repository
@@ -25,11 +25,10 @@ parts must respect.
 | `State/` | Settings, links, waiting accounts and session records in one file | Built |
 | `SignIn/` | OpenID Connect code flow with PKCE, state and nonce; linking one's own account | Built |
 | `Accounts/` | The only code that creates, links, enables, disables or signs in to Jellyfin accounts | Built |
-| `Admin/` | Endpoints for administrators | Built, without a page |
+| `Admin/` | The admin page, its endpoints, warnings, connection test and login button | Built |
 | `Scim/` | Takes in people and groups from Pocket ID | Built |
 | `SignOut/` | Ends Jellyfin sessions when Pocket ID says so | Built |
 | `Passwords/` | An authentication provider that always refuses. `Accounts/` gives it to accounts | Built |
-| Admin page | Setup, waiting accounts, warnings, login button | Planned |
 
 One value joins them: `sub` in ID tokens, `externalId` in SCIM and `sub` in logout tokens are all the
 Pocket ID user ID. People are never matched by username or email.
@@ -194,8 +193,11 @@ All below `/PocketId/admin`, only for Jellyfin administrators and API keys:
 
 | Request | Does |
 |---|---|
-| `GET status` | Says whether the stored state is usable and settings exist |
-| `GET settings`, `PUT settings` | Settings. The client secret is never returned; leave it out to keep it. The recovery administrator can be replaced, not removed |
+| `GET status` | Says whether the stored state is usable and settings exist, and whether this Jellyfin is newer than the last one tested |
+| `GET users` | Jellyfin's users, with who is linked, who can be the recovery administrator and who could not sign in without a password |
+| `POST connection-test` | Reads the published settings and keys of `{"issuerUrl"}`, or of the stored issuer. See [below](#the-connection-test) |
+| `GET login-button`, `POST login-button`, `DELETE login-button` | The [button on the login page](#the-login-button) |
+| `GET settings`, `PUT settings` | Settings, and the addresses for Pocket ID. The client secret is never returned; leave it out to keep it. The recovery administrator can be replaced, not removed |
 | `GET links`, `PUT links/{userId}`, `DELETE links/{userId}` | Links. `PUT` takes `{"subject": "<Pocket ID user ID>"}`. `DELETE` also ends the sessions started with the link |
 | `GET waiting` | People who wait |
 | `POST waiting/create` | Creates the account under another name: `{"subject", "username"}`. It stays disabled until the person signs in or the next sync confirms them |
@@ -207,7 +209,8 @@ All below `/PocketId/admin`, only for Jellyfin administrators and API keys:
 
 To give a waiting person an existing account, use `PUT links/{userId}`.
 
-A warning has a `kind`, a `userId`, and for the first kind also `username` and `since`:
+A warning has a `kind`. Depending on it, it has a `userId`, a `detail` (a number, version or group name), and for the
+first kind `username` and `since`:
 
 | `kind` | Means |
 |---|---|
@@ -215,6 +218,51 @@ A warning has a `kind`, a `userId`, and for the first kind also `username` and `
 | `recoveryAdministratorUnusable` | Passwords are refused and the recovery administrator could not sign in with one now |
 | `passwordSettingPending` | This account could not be made to fit the password setting yet. The plugin keeps trying |
 | `passwordRefusedOutsideSetting` | This account has the refusing provider although the setting does not say so. Saving the setting again repairs it |
+| `setupAccountLeftOver` | An unfinished account that is not needed any more. An administrator can delete it |
+| `linkedToOtherIssuer` | This many links belong to another issuer and do not work |
+| `scimGroupNotChosen` | There is a SCIM token but no group ID, so SCIM gives nobody access |
+| `scimGroupNotSent` | Pocket ID has sent groups, but not the one in the settings |
+| `scimGroupLooksDifferent` | The group's name and the friendly name of the chosen group differ in more than capitals, spaces and signs |
+| `loginButtonOldAddress` | The login button does not lead to the public URL in the settings |
+| `jellyfinNotTested` | This Jellyfin is newer than `Compatibility.LastTested`. Also logged once at start |
+
+A new kind needs a text in `admin.js`. A test fails without one.
+
+### The admin page
+
+`Admin/Page/admin.html` and `admin.js`, in Jellyfin's dashboard under "Pocket ID".
+
+- **Jellyfin gives both files to anybody**, without a login: `GET /web/ConfigurationPage` has no authorization. So they
+  hold no data, and everything comes from the endpoints above with the administrator's token.
+- The web client puts the `data-role="page"` element into its own page and imports the script named by `data-controller`.
+  It runs the HTML through its translations, so a dollar sign with a brace must not be in there.
+- Text from outside is set with `textContent`. Jellyfin's own message boxes are not used, because some of them take HTML.
+- Jellyfin keeps the page and shows it again later. So the page loads everything at `viewshow`, and at `viewhide` it
+  clears the client secret and the SCIM token.
+- Changing the issuer asks first, because the links and SCIM are lost for practical purposes. Only the page asks. The endpoint does not.
+
+### The connection test
+
+The server makes the request, so it could be used to look around in its network. It is only for administrators, takes only
+addresses that could also be saved as the issuer (HTTPS, or HTTP to this computer), sends nothing secret, does not follow
+redirects, reads keys only from the same host, and stops after 10 seconds in all or 1 MB per answer. One runs at a time.
+The answer is one of five fixed words, never text from the other side. What is left: an administrator can find out
+whether a host in the network answers over HTTPS with a trusted certificate. They can learn as much by saving it as the issuer and signing in.
+
+### The login button
+
+Jellyfin has no place for plugins on its login page, only the "login disclaimer" of its branding, which belongs to the
+administrator. When an administrator clicks "Add the button", `LoginButton` puts one line and an empty line in front of the text that is there.
+
+- **A form and not a link**, because the web client opens every link in this text in a new tab. The address is the
+  full public URL, because the web client may be served from another path.
+- The web client reads the text as Markdown with HTML and cleans it with DOMPurify. `form`, `button`, `action`, `method`,
+  `type` and `class` survive on 12.0 and 12.4. HTML comments do not reach the page, and the line is recognised without one.
+- **First and in one line**, because text before it could turn it into something else, such as code. The empty line ends the HTML,
+  so the administrator's text looks as before.
+- It changes or removes only a line that is exactly as it wrote it, wherever that is now. If anything else in the text mentions
+  the button's class or `/PocketId/start`, somebody edited it (`Edited`): then nothing is changed, and the page says so.
+- Changing the public URL does not change the button. There is a warning until an administrator corrects it.
 
 ### Sessions
 

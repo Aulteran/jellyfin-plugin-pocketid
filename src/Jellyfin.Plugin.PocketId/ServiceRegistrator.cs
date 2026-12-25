@@ -1,4 +1,5 @@
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Admin;
 using Jellyfin.Plugin.PocketId.Passwords;
 using Jellyfin.Plugin.PocketId.Scim;
 using Jellyfin.Plugin.PocketId.SignIn;
@@ -29,7 +30,6 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IJellyfinServer, JellyfinServer>();
         serviceCollection.AddSingleton<IAuthenticationProvider, RefusingAuthenticationProvider>();
         AddCore(serviceCollection);
-        serviceCollection.AddHostedService<StartupRecovery>();
     }
 
     /// <summary>Adds the services that do not depend on Jellyfin.</summary>
@@ -44,14 +44,27 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<LogoutRefusals>();
         services.AddSingleton<ScimAccess>();
         services.AddSingleton<ScimService>();
+        services.AddSingleton<LoginButton>();
+        services.AddSingleton<ConnectionTest>();
+        services.AddSingleton<AdminWarnings>();
+        services.AddHostedService<StartupRecovery>();
         services.Configure<MvcOptions>(options => options.Filters.Add(new UserEditFilter()));
     }
 
-    /// <summary>Runs <see cref="AccountService.RecoverAsync"/> once. It never stops Jellyfin from starting.</summary>
-    private sealed class StartupRecovery(StateStore store, AccountService accounts, ILogger<StartupRecovery> logger) : IHostedService
+    /// <summary>
+    /// Warns once if Jellyfin is newer than the tests, and runs <see cref="AccountService.RecoverAsync"/> once. It never stops
+    /// Jellyfin from starting.
+    /// </summary>
+    private sealed class StartupRecovery(
+        StateStore store, AccountService accounts, IJellyfinServer server, ILogger<StartupRecovery> logger) : IHostedService
     {
         public async Task StartAsync(CancellationToken cancellationToken)
         {
+            if (Compatibility.IsNewerThanTested(server.GetVersion()))
+            {
+                Log.JellyfinNotTested(logger, Compatibility.LastTested, server.GetVersion());
+            }
+
             if (store.Condition != StoreCondition.Ready)
             {
                 return;

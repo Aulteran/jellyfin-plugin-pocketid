@@ -80,6 +80,8 @@ public sealed class AccountProblemException(AccountProblem problem) : Exception(
 public sealed partial class AccountService(
     StateStore store, IJellyfinServer server, TimeProvider time, ILogger<AccountService> logger) : IDisposable
 {
+    private const string SetupPrefix = "pocketid-setup-";
+
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>Finds or creates the account of someone who has just proved who they are.</summary>
@@ -283,6 +285,20 @@ public sealed partial class AccountService(
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// Finds accounts that the plugin began to create and does not need any more. They are disabled. The plugin never deletes a
+    /// user, so an administrator has to.
+    /// </summary>
+    /// <returns>The Jellyfin user IDs.</returns>
+    public IReadOnlyList<Guid> FindLeftOverSetups()
+    {
+        var state = store.Current;
+        return [.. server.GetUsers()
+            .Where(u => u.Name.StartsWith(SetupPrefix, StringComparison.Ordinal) && state.LinkOf(u.Id) is null
+                && !state.Setups.Any(s => s.UserId == u.Id || s.SetupName == u.Name))
+            .Select(u => u.Id)];
+    }
+
     /// <summary>Saves settings, if the recovery administrator is suitable.</summary>
     /// <param name="create">Makes the settings from the stored ones.</param>
     /// <returns>A task.</returns>
@@ -384,7 +400,7 @@ public sealed partial class AccountService(
 
         if (user is null)
         {
-            setup = new AccountSetup { Person = person, SetupName = "pocketid-setup-" + Secrets.New() };
+            setup = new AccountSetup { Person = person, SetupName = SetupPrefix + Secrets.New() };
             store.Update(s => s.WithSetup(setup));
             user = server.Find(await server.CreateAsync(setup.SetupName).ConfigureAwait(false))!;
         }

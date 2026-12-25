@@ -43,9 +43,10 @@ internal sealed class PluginHost : IAsyncDisposable
 
     public AccountService Accounts => _app.Services.GetRequiredService<AccountService>();
 
-    public static async Task<PluginHost> StartAsync(bool setUp = true, string? damagedState = null)
+    public static async Task<PluginHost> StartAsync(bool setUp = true, string? damagedState = null, Version? jellyfin = null)
     {
         var host = new PluginHost { Issuer = await FakeOidcIssuer.StartAsync() };
+        host.Jellyfin.Version = jellyfin ?? host.Jellyfin.Version;
         host.Issuer.Groups = new[] { "other", Group };
         host.Issuer.Username = "alice";
         host.Issuer.SessionId = "sid-1";

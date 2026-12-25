@@ -6,5 +6,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Jellyfin.Plugin.PocketId.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Admin/Page/*" />
+  </ItemGroup>
   <Import Project="../../build/PluginDependencies.props" />
 </Project>
