@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab as lab_module  # noqa: E402
@@ -111,6 +112,26 @@ class LabCase(unittest.TestCase):
         output = "p1\nf5\nPTCP\nn127.0.0.1:80\nTST=LISTEN\nf6\nPTCP\nn127.0.0.1:80->127.0.0.1:9\n" \
                  "TST=ESTABLISHED\nf7\nPUDP\nn*:1900\n"
         self.assertEqual(lab_module.parse_listeners(output), ["*:1900", "127.0.0.1:80"])
+
+    def test_every_test_round_fails_without_tests(self):
+        with mock.patch.object(lab_module, "dotnet") as dotnet:
+            lab_module.lab_tests(self.lab, "Plugin")
+            self.assertIn("RunConfiguration.TreatNoTestsAsError=true", dotnet.call_args.args)
+            with self.assertRaisesRegex(LabError, "without tests passed"):
+                lab_module.check_empty_rounds_fail(self.lab)
+            dotnet.side_effect = LabError("no tests")
+            lab_module.check_empty_rounds_fail(self.lab)
+
+    def test_the_base_path_can_be_set_and_removed(self):
+        file = self.lab.jellyfin_data / "config" / "network.xml"
+        file.parent.mkdir(parents=True)
+        file.write_text(lab_module.NETWORK_XML.format(port=1), encoding="utf-8")
+        with mock.patch.object(lab_module, "stop_process"), mock.patch.object(lab_module, "start_jellyfin"):
+            for path in ("/lab-base", ""):
+                lab_module.restart_jellyfin(self.lab, path)
+                root = lab_module.ElementTree.parse(file).getroot()
+                self.assertEqual([e.text or "" for e in root.findall("BaseUrl")], [path])
+                self.assertEqual(root.find("LocalNetworkAddresses/string").text, "127.0.0.1")
 
 
 class PackageCase(unittest.TestCase):

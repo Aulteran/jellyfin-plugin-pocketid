@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ElementTree
 import zipfile
 from pathlib import Path
 
@@ -343,6 +344,8 @@ def admin_token(lab):
 # --------------------------------------------------------------------------------------- servers
 
 
+# Jellyfin still listens on localhost only. With localhost as a known proxy, a test can say with
+# X-Forwarded-For that it comes from somewhere else, which is how remote access is tested.
 NETWORK_XML = """<?xml version="1.0" encoding="utf-8"?>
 <NetworkConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <InternalHttpPort>{port}</InternalHttpPort>
@@ -351,12 +354,27 @@ NETWORK_XML = """<?xml version="1.0" encoding="utf-8"?>
   <EnableUPnP>false</EnableUPnP>
   <EnableIPv4>true</EnableIPv4>
   <EnableIPv6>false</EnableIPv6>
-  <EnableRemoteAccess>false</EnableRemoteAccess>
+  <EnableRemoteAccess>true</EnableRemoteAccess>
+  <KnownProxies>
+    <string>127.0.0.1</string>
+  </KnownProxies>
   <LocalNetworkAddresses>
     <string>127.0.0.1</string>
   </LocalNetworkAddresses>
 </NetworkConfiguration>
 """
+
+
+# Everything the plugin and its libraries can say goes to the log, and so does the address of every
+# request, so that the search for secrets in the logs means something.
+LOGGING = {"Serilog": {"MinimumLevel": {"Override": {
+    "Jellyfin.Plugin.PocketId": "Verbose",
+    "Duende": "Verbose",
+    "Microsoft.IdentityModel": "Verbose",
+    "Jellyfin.Api.Middleware.ResponseTimeMiddleware": "Debug",
+}}}}
+
+BASE_PATH = "/lab-base"
 
 
 def start_pocketid(lab):
@@ -397,6 +415,7 @@ def start_jellyfin(lab):
         (folder / "config").mkdir(parents=True, exist_ok=True)
         (folder / "config" / "network.xml").write_text(
             NETWORK_XML.format(port=JELLYFIN_PORT), encoding="utf-8")
+        (folder / "config" / "logging.json").write_text(json.dumps(LOGGING), encoding="utf-8")
     command = [
         lab.jellyfin, "--datadir", folder / "data", "--configdir", folder / "config",
         "--cachedir", folder / "cache", "--logdir", folder / "log",
@@ -415,6 +434,20 @@ def start_jellyfin(lab):
 def start(lab):
     lab.prepare_data()
     start_pocketid(lab)
+    start_jellyfin(lab)
+
+
+def restart_jellyfin(lab, base_path=None):
+    """Restart Jellyfin, optionally below another base path ("" for none)."""
+    stop_process(lab, "jellyfin")
+    if base_path is not None:
+        file = lab.jellyfin_data / "config" / "network.xml"
+        tree = ElementTree.parse(file)
+        element = tree.getroot().find("BaseUrl")
+        if element is None:
+            element = ElementTree.SubElement(tree.getroot(), "BaseUrl")
+        element.text = base_path
+        tree.write(file, encoding="utf-8", xml_declaration=True)
     start_jellyfin(lab)
 
 
@@ -468,7 +501,7 @@ def seed_jellyfin(lab):
     jellyfin_api("GET", "/Startup/User")
     jellyfin_api("POST", "/Startup/User", {
         "Name": users["admin"]["name"], "Password": users["admin"]["password"]})
-    jellyfin_api("POST", "/Startup/RemoteAccess", {"EnableRemoteAccess": False})
+    jellyfin_api("POST", "/Startup/RemoteAccess", {"EnableRemoteAccess": True})
     jellyfin_api("POST", "/Startup/Complete")
 
     login = jellyfin_login(users["admin"]["name"], users["admin"]["password"])
@@ -477,6 +510,8 @@ def seed_jellyfin(lab):
 
     configuration = jellyfin_api("GET", "/System/Configuration", token=token)
     configuration["PluginRepositories"] = []
+    configuration["EnableSlowResponseWarning"] = True
+    configuration["SlowResponseThresholdMs"] = 0
     jellyfin_api("POST", "/System/Configuration", configuration, token)
 
     for key in ("recovery", "viewer", "local"):
@@ -527,7 +562,8 @@ def seed_pocketid(lab):
     pocketid_api(lab, "PUT", f"/admin/user-groups/{group}/users", {
         "userIds": [users["alice"], users["bob"]]})
     client = pocketid_api(lab, "POST", "/admin/clients", {
-        "name": "Jellyfin lab", "callbackURLs": [f"{JELLYFIN_URL}/PocketId/callback"],
+        "name": "Jellyfin lab", "callbackURLs": [
+            f"{JELLYFIN_URL}/PocketId/callback", f"{JELLYFIN_URL}{BASE_PATH}/PocketId/callback"],
         "isPublic": False, "pkceEnabled": True, "skipConsent": True, "isGroupRestricted": True})
     pocketid_api(lab, "PUT", f"/admin/clients/{client['id']}/allowed-user-groups", {
         "userGroupIds": [group]})
@@ -611,6 +647,20 @@ def load_plugin(lab, archive=None):
         zipped.extractall(folder)
     start_jellyfin(lab)
     health(lab)
+
+
+def set_up_plugin(lab):
+    """Give the plugin its settings, as an administrator would."""
+    client = lab.credentials()["pocketId"]["client"]
+    jellyfin_api("PUT", "/PocketId/admin/settings", {
+        "publicUrl": JELLYFIN_URL,
+        "issuerUrl": POCKETID_URL,
+        "clientId": client["id"],
+        "clientSecret": client["secret"],
+        "groupName": "jellyfin-users",
+        "recoveryAdminId": lab.jellyfin_credentials()["users"]["recovery"]["id"],
+    }, admin_token(lab))
+    say("Set up the plugin.")
 
 
 def load_probe(lab):
@@ -701,11 +751,27 @@ def everything(lab):
     start(lab)
     seed(lab)
     load_plugin(lab, archive)
+    set_up_plugin(lab)
+
+
+# `dotnet test` succeeds when a filter matches nothing, unless it is told not to.
+FAIL_WITHOUT_TESTS = ["--", "RunConfiguration.TreatNoTestsAsError=true"]
 
 
 def lab_tests(lab, trait):
     dotnet(lab, "test", str(TESTS / "Jellyfin.Plugin.PocketId.LabTests"), "--no-build",
-           "-c", "Release", "--filter", f"Lab={trait}", "--logger", "console;verbosity=detailed")
+           "-c", "Release", "--filter", f"Lab={trait}", "--logger", "console;verbosity=detailed",
+           *FAIL_WITHOUT_TESTS)
+
+
+def check_empty_rounds_fail(lab):
+    """Prove that a round without tests cannot pass, for example after a trait was renamed."""
+    say("The next run has no tests and must fail.")
+    try:
+        lab_tests(lab, "NoSuchRound")
+    except LabError:
+        return
+    raise LabError("A test round without tests passed.")
 
 
 def verify(lab):
@@ -713,12 +779,20 @@ def verify(lab):
     try:
         subprocess.run([sys.executable, str(REPO / "scripts" / "test_scripts.py")], check=True)
         everything(lab)
-        dotnet(lab, "test", str(TESTS / "Jellyfin.Plugin.PocketId.Tests"), "--no-build", "-c", "Release")
+        dotnet(lab, "test", str(TESTS / "Jellyfin.Plugin.PocketId.Tests"), "--no-build", "-c", "Release",
+               *FAIL_WITHOUT_TESTS)
+        check_empty_rounds_fail(lab)
         lab_tests(lab, "Plugin")
+        restart_jellyfin(lab)
+        lab_tests(lab, "AfterRestart")
+        restart_jellyfin(lab, BASE_PATH)
+        lab_tests(lab, "BasePath")
+        restart_jellyfin(lab, "")
         load_probe(lab)
         lab_tests(lab, "Probe")
         unload_probe(lab)
         lab_tests(lab, "ProbeRemoved")
+        lab_tests(lab, "Logs")
         health(lab)
         say("VERIFIED")
     finally:
