@@ -1,0 +1,316 @@
+using System.Security.Claims;
+using System.Text.Json.Serialization;
+using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.State;
+using MediaBrowser.Common.Extensions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.PocketId.SignIn;
+
+/// <summary>Signs people in with Pocket ID, and lets signed-in people link their own account.</summary>
+/// <param name="store">The stored state.</param>
+/// <param name="requests">The sign-ins under way.</param>
+/// <param name="pocketId">Pocket ID.</param>
+/// <param name="accounts">The accounts.</param>
+/// <param name="logger">The logger.</param>
+[Route("PocketId")]
+[SecureResponse]
+public sealed class SignInController(
+    StateStore store,
+    SignInRequests requests,
+    PocketIdClient pocketId,
+    AccountService accounts,
+    ILogger<SignInController> logger) : ControllerBase
+{
+    /// <summary>Sends the browser to Pocket ID.</summary>
+    /// <param name="returnUrl">Where to go afterwards, below the public URL. Only the web client is possible.</param>
+    /// <param name="link">Whether to link the account that asked for it just before, instead of signing in.</param>
+    /// <returns>A redirect, or a page that says what is wrong.</returns>
+    [HttpGet("start")]
+    [AllowAnonymous]
+    public Task<IActionResult> Start([FromQuery] string? returnUrl, [FromQuery] bool link) => PageAsync(async settings =>
+    {
+        LinkIntent? intent = null;
+        if (link)
+        {
+            intent = requests.Intents.Take(BrowserCookies.Get(Request, settings, BrowserCookies.Link));
+            BrowserCookies.Delete(Response, settings, BrowserCookies.Link);
+            if (intent is null)
+            {
+                return Pages.Refused(Response, Refusal.Expired, settings);
+            }
+        }
+
+        var attempt = await pocketId.StartAsync(settings).ConfigureAwait(false);
+        var browser = BrowserCookies.Set(
+            Response, settings, BrowserCookies.SignIn, SameSiteMode.Lax, SignInRequests.SignInLifetime);
+        requests.SignIns.Add(
+            attempt.State.State,
+            new PendingSignIn(attempt, Secrets.Hash(browser), ReturnUrl.Create(settings, returnUrl), intent));
+        return Redirect(attempt.State.StartUrl);
+    });
+
+    /// <summary>Receives the browser back from Pocket ID.</summary>
+    /// <returns>A page that completes the sign-in, or one that says what is wrong.</returns>
+    [HttpGet("callback")]
+    [AllowAnonymous]
+    public Task<IActionResult> Callback()
+    {
+        var query = Request.QueryString.Value ?? string.Empty;
+        var (state, error, issuer) = (Single("state"), Single("error"), Single("iss"));
+        // Jellyfin can log the address of slow requests. From here on it has no code in it.
+        Request.QueryString = QueryString.Empty;
+
+        return PageAsync(async settings =>
+        {
+            // Taken before anything is checked: whatever happens next, it was used.
+            var pending = query.Length <= 4096 ? requests.SignIns.Take(state) : null;
+            if (pending is null || !IsBrowser(settings, pending.Browser) || !IsSameClient(settings, pending.Attempt.Settings))
+            {
+                return Pages.Refused(Response, Refusal.Expired, settings);
+            }
+
+            if (issuer is not null && issuer.TrimEnd('/') != settings.IssuerUrl)
+            {
+                throw new PocketIdSignInException(SignInFailure.NotTrusted, "callback_wrong_issuer");
+            }
+
+            if (error is not null)
+            {
+                BrowserCookies.Delete(Response, settings, BrowserCookies.SignIn);
+                return Pages.Refused(Response, Refusal.Declined, settings);
+            }
+
+            var identity = await pocketId.FinishAsync(pending.Attempt, query, HttpContext.RequestAborted).ConfigureAwait(false);
+            return pending.Link is { } link
+                ? ConfirmLink(settings, identity, pending, link)
+                : await IssueTicketAsync(settings, identity, pending).ConfigureAwait(false);
+        });
+    }
+
+    /// <summary>Exchanges a ticket for a Jellyfin session, or makes the link the person confirmed.</summary>
+    /// <param name="body">The ticket and the browser's device ID.</param>
+    /// <returns>The session, or where to go next.</returns>
+    [HttpPost("complete")]
+    [AllowAnonymous]
+    [Consumes("application/json")]
+    [RequestSizeLimit(4096)]
+    public Task<IActionResult> Complete([FromBody] CompleteRequest? body) => JsonAsync(async settings =>
+    {
+        var ticket = requests.Tickets.Take(body?.Ticket) ?? requests.LinkTickets.Take(body?.Ticket);
+        if (ticket is null || !IsBrowser(settings, ticket.Browser))
+        {
+            return Refuse(Refusal.Expired);
+        }
+
+        BrowserCookies.Delete(Response, settings, BrowserCookies.SignIn);
+        if (ticket.Link is { } link)
+        {
+            await accounts.LinkAsync(ticket.Identity.Person, ticket.Identity.Username, link.UserId, link.TokenHash)
+                .ConfigureAwait(false);
+            return Ok(new CompleteResponse { ReturnUrl = ticket.ReturnUrl });
+        }
+
+        if (!IsPrintable(body!.DeviceId, 256) || !IsPrintable(body.DeviceName, 64))
+        {
+            return Refuse(Refusal.BadRequest);
+        }
+
+        var device = new ClientDevice(body.DeviceId!, body.DeviceName!, HttpContext.GetNormalizedRemoteIP());
+        var session = await accounts.StartSessionAsync(ticket.Identity, ticket.UserId, device).ConfigureAwait(false);
+        Log.SignedIn(logger, ticket.UserId);
+        return Ok(new CompleteResponse
+        {
+            ReturnUrl = ticket.ReturnUrl,
+            ServerId = session.ServerId,
+            UserId = ticket.UserId.ToString("N"),
+            AccessToken = session.AccessToken,
+        });
+    });
+
+    /// <summary>
+    /// Begins linking the caller's own account. A browser cannot send Jellyfin's access token while it
+    /// navigates, so this leaves a single-use cookie and says where to go next.
+    /// </summary>
+    /// <returns>The address to open.</returns>
+    [HttpPost("link")]
+    [Authorize]
+    [Consumes("application/json")]
+    [RequestSizeLimit(1024)]
+    public Task<IActionResult> Link() => JsonAsync(settings =>
+    {
+        // Jellyfin's claim types; Jellyfin.Api, where their names are, is not a package.
+        var token = User.FindFirstValue("Jellyfin-Token");
+        if (!Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var userId) || userId == Guid.Empty || string.IsNullOrEmpty(token))
+        {
+            return Task.FromResult<IActionResult>(Refuse(Refusal.NeedsUser));
+        }
+
+        accounts.RequireLinkable(userId);
+        var cookie = BrowserCookies.Set(
+            Response, settings, BrowserCookies.Link, SameSiteMode.Strict, SignInRequests.IntentLifetime);
+        requests.Intents.Add(cookie, new LinkIntent(userId, Secrets.Hash(token)));
+        return Task.FromResult<IActionResult>(
+            Ok(new LinkResponse { StartUrl = settings.PublicUrl + "/PocketId/start?link=true" }));
+    });
+
+    private static bool IsPrintable(string? text, int limit) =>
+        !string.IsNullOrWhiteSpace(text) && text.Length <= limit && text.All(c => c is >= ' ' and <= '~');
+
+    // The group is read from the settings the attempt began with, so a change of any of these ends it.
+    private static bool IsSameClient(PocketIdSettings now, PocketIdSettings then) =>
+        now with { RecoveryAdminId = then.RecoveryAdminId } == then;
+
+    private static ObjectResult Refuse(Refusal refusal) => new(new RefusalResponse
+    {
+        Error = refusal.Code,
+        Title = refusal.Title,
+        Message = refusal.Message,
+    }) { StatusCode = refusal.Status };
+
+    private string? Single(string name) => Request.Query[name] is [{ Length: > 0 } value] ? value : null;
+
+    private bool IsBrowser(PocketIdSettings settings, string expected) =>
+        BrowserCookies.Get(Request, settings, BrowserCookies.SignIn) is { Length: > 0 and <= 256 } cookie
+        && Secrets.Hash(cookie) == expected;
+
+    private async Task<IActionResult> IssueTicketAsync(PocketIdSettings settings, PocketIdIdentity identity, PendingSignIn pending)
+    {
+        var userId = await accounts.PrepareSignInAsync(identity).ConfigureAwait(false);
+        var ticket = Secrets.New();
+        requests.Tickets.Add(ticket, new Ticket(identity, userId, NewBrowser(settings, SignInRequests.TicketLifetime), pending.ReturnUrl, null));
+        return Pages.SigningIn(Response, settings, ticket);
+    }
+
+    private ContentResult ConfirmLink(PocketIdSettings settings, PocketIdIdentity identity, PendingSignIn pending, LinkIntent link)
+    {
+        var user = accounts.RequireLinkable(link.UserId);
+        if (store.Current.LinkOf(identity.Person) is not null)
+        {
+            throw new AccountProblemException(AccountProblem.PersonAlreadyLinked);
+        }
+
+        var ticket = Secrets.New();
+        requests.LinkTickets.Add(
+            ticket, new Ticket(identity, user.Id, NewBrowser(settings, SignInRequests.LinkTicketLifetime), pending.ReturnUrl, link));
+        return Pages.ConfirmLink(Response, settings, ticket, identity.Username ?? identity.Person.Subject, user.Name);
+    }
+
+    private string NewBrowser(PocketIdSettings settings, TimeSpan lifetime) => Secrets.Hash(
+        BrowserCookies.Set(Response, settings, BrowserCookies.SignIn, SameSiteMode.Strict, lifetime));
+
+    private async Task<IActionResult> PageAsync(Func<PocketIdSettings, Task<IActionResult>> action)
+    {
+        PocketIdSettings? settings = null;
+        try
+        {
+            settings = store.Current.Settings;
+            return settings is null
+                ? Pages.Refused(Response, Refusal.NotSetUp, null)
+                : await action(settings).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            return Pages.Refused(Response, Explain(exception), settings);
+        }
+    }
+
+    private async Task<IActionResult> JsonAsync(Func<PocketIdSettings, Task<IActionResult>> action)
+    {
+        try
+        {
+            if (store.Current.Settings is not { } settings)
+            {
+                return Refuse(Refusal.NotSetUp);
+            }
+
+            // Browsers always send Origin with a POST, so another site cannot use a person's browser for this.
+            return Request.Headers.Origin == settings.PublicOrigin
+                ? await action(settings).ConfigureAwait(false)
+                : Refuse(Refusal.WrongOrigin);
+        }
+        catch (Exception exception)
+        {
+            return Refuse(Explain(exception));
+        }
+    }
+
+    private Refusal Explain(Exception exception)
+    {
+        if (Refusal.From(exception) is { } refusal)
+        {
+            // The messages of these exceptions are fixed words of ours.
+            Log.Refused(logger, exception.Message);
+            return refusal;
+        }
+
+        Log.Failed(logger, exception);
+        return Refusal.Failed;
+    }
+}
+
+/// <summary>What the sign-in page sends.</summary>
+public sealed class CompleteRequest
+{
+    /// <summary>Gets the ticket.</summary>
+    [JsonPropertyName("ticket")]
+    public string? Ticket { get; init; }
+
+    /// <summary>Gets the web client's device ID.</summary>
+    [JsonPropertyName("deviceId")]
+    public string? DeviceId { get; init; }
+
+    /// <summary>Gets the browser's name.</summary>
+    [JsonPropertyName("deviceName")]
+    public string? DeviceName { get; init; }
+}
+
+/// <summary>What the sign-in page gets.</summary>
+public sealed class CompleteResponse
+{
+    /// <summary>Gets where to go next.</summary>
+    [JsonPropertyName("returnUrl")]
+    public required string ReturnUrl { get; init; }
+
+    /// <summary>Gets Jellyfin's server ID.</summary>
+    [JsonPropertyName("serverId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ServerId { get; init; }
+
+    /// <summary>Gets the Jellyfin user ID.</summary>
+    [JsonPropertyName("userId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UserId { get; init; }
+
+    /// <summary>Gets the access token of the new session.</summary>
+    [JsonPropertyName("accessToken")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccessToken { get; init; }
+}
+
+/// <summary>Where to go to link an account.</summary>
+public sealed class LinkResponse
+{
+    /// <summary>Gets the address to open in the same browser.</summary>
+    [JsonPropertyName("startUrl")]
+    public required string StartUrl { get; init; }
+}
+
+/// <summary>Why something was refused.</summary>
+public sealed class RefusalResponse
+{
+    /// <summary>Gets a fixed word for scripts.</summary>
+    [JsonPropertyName("error")]
+    public required string Error { get; init; }
+
+    /// <summary>Gets a heading.</summary>
+    [JsonPropertyName("title")]
+    public required string Title { get; init; }
+
+    /// <summary>Gets an explanation.</summary>
+    [JsonPropertyName("message")]
+    public required string Message { get; init; }
+}
