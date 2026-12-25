@@ -53,6 +53,9 @@ internal sealed partial class JellyfinBrowser : IDisposable
 
     private string Origin => new Uri(_publicUrl).GetLeftPart(UriPartial.Authority);
 
+    // Some tests sign in many people at once. Without this, one line could overwrite another.
+    private static readonly Lock SecretsLock = new();
+
     private static string SecretsFile(Lab lab) => Path.Combine(lab.Data, "run", "secrets-seen.json");
 
     public static List<string> SecretsSeen(Lab lab) =>
@@ -62,7 +65,10 @@ internal sealed partial class JellyfinBrowser : IDisposable
     {
         if (!string.IsNullOrEmpty(secret))
         {
-            File.AppendAllLines(SecretsFile(_lab), [JsonSerializer.Serialize(secret)]);
+            lock (SecretsLock)
+            {
+                File.AppendAllLines(SecretsFile(_lab), [JsonSerializer.Serialize(secret)]);
+            }
         }
     }
 
