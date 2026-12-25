@@ -10,7 +10,7 @@ namespace Jellyfin.Plugin.PocketId.State;
 /// <param name="ClientId">The OIDC client ID.</param>
 /// <param name="ClientSecret">The OIDC client secret, or null to keep the stored one.</param>
 /// <param name="GroupName">The Pocket ID group.</param>
-/// <param name="RecoveryAdminId">The recovery administrator, if one is chosen.</param>
+/// <param name="RecoveryAdminId">The recovery administrator, or null to keep the stored one.</param>
 public sealed record SettingsInput(
     string? PublicUrl, string? IssuerUrl, string? ClientId, string? ClientSecret, string? GroupName, Guid? RecoveryAdminId)
 {
@@ -66,7 +66,8 @@ public static partial class SettingsRules
             ClientId = input.ClientId!,
             ClientSecret = secret!,
             GroupName = input.GroupName!,
-            RecoveryAdminId = input.RecoveryAdminId,
+            // It can be replaced but not cleared: without one, the old one could be linked.
+            RecoveryAdminId = input.RecoveryAdminId ?? stored?.RecoveryAdminId,
         };
         return settings is not null;
     }

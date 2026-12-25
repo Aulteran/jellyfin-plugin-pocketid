@@ -115,6 +115,10 @@ public partial class LogTests(ITestOutputHelper output) : LabTest(output)
         Assert.Contains(lines, l => l.Contains("signed in with Pocket ID", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("Pocket ID sign-in refused", StringComparison.Ordinal));
 
+        // Neither of these stops a test by itself: the repair at start, and a failure nobody expected.
+        Assert.DoesNotContain(lines, l => l.Contains("Could not tidy up", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("Pocket ID sign-in failed", StringComparison.Ordinal));
+
         // Jellyfin's own SessionManager writes an access token when it ends a session. Nothing else may.
         var jellyfins = lines.RemoveAll(l => JellyfinLogout().IsMatch(l));
         var secrets = JellyfinBrowser.SecretsSeen(Lab);

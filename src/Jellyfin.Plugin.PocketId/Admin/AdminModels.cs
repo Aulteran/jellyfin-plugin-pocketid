@@ -37,7 +37,7 @@ public sealed class SettingsRequest
     [JsonPropertyName("groupName")]
     public string? GroupName { get; init; }
 
-    /// <summary>Gets the recovery administrator.</summary>
+    /// <summary>Gets the recovery administrator, or null to keep the stored one.</summary>
     [JsonPropertyName("recoveryAdminId")]
     public Guid? RecoveryAdminId { get; init; }
 }

@@ -95,7 +95,11 @@ Things that are easy to break:
 
 All messages are in `Log.cs`. OidcClient gets no logger, because it logs codes and claims, and its
 error text can hold the whole token response, so only known words of it are used. The callback removes
-its query from the request before anything can log the address.
+its query from the request, so that Jellyfin's log of slow responses does not get the code.
+
+That does not cover what runs earlier: a reverse proxy's access log, or ASP.NET Core's own request log
+if someone raises `Microsoft` above Jellyfin's default of `Warning`. Those can hold the code. It works
+once, for a short time, and only with the client secret, the PKCE verifier and the browser's cookie.
 
 Jellyfin itself logs an access token when a session ends (`Logging out access token ...`, from its
 `SessionManager`). The token no longer works then. The plugin cannot change that.
@@ -141,7 +145,7 @@ All below `/PocketId/admin`, only for Jellyfin administrators and API keys:
 | Request | Does |
 |---|---|
 | `GET status` | Says whether the stored state is usable and settings exist |
-| `GET settings`, `PUT settings` | Settings. The client secret is never returned; leave it out to keep it |
+| `GET settings`, `PUT settings` | Settings. The client secret is never returned; leave it out to keep it. The recovery administrator can be replaced, not removed |
 | `GET links`, `PUT links/{userId}`, `DELETE links/{userId}` | Links. `PUT` takes `{"subject": "<Pocket ID user ID>"}`. `DELETE` also ends the sessions started with the link |
 | `GET waiting` | People who wait |
 | `POST waiting/create` | Creates the account under another name: `{"subject", "username"}` |

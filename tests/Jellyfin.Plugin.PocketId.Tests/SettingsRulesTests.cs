@@ -74,6 +74,17 @@ public sealed class SettingsRulesTests
     }
 
     [Fact]
+    public void The_recovery_administrator_can_be_replaced_but_not_cleared()
+    {
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.True(SettingsRules.TryCreate(Good with { RecoveryAdminId = first }, null, out var stored, out _));
+        Assert.True(SettingsRules.TryCreate(Good, stored, out var kept, out _));
+        Assert.Equal(first, kept.RecoveryAdminId);
+        Assert.True(SettingsRules.TryCreate(Good with { RecoveryAdminId = second }, stored, out var replaced, out _));
+        Assert.Equal(second, replaced.RecoveryAdminId);
+    }
+
+    [Fact]
     public void The_secret_is_not_in_any_text()
     {
         Assert.False(SettingsRules.TryCreate(Good with { ClientSecret = " the-secret", PublicUrl = "the-secret" }, null, out _, out var problems));
