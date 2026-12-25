@@ -698,6 +698,104 @@ public sealed class ScimTests : HostTest
     }
 
     [Fact]
+    public async Task Someone_who_signs_in_with_a_password_or_undoes_the_change_meanwhile_is_out_too()
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        await pocketId.SyncAsync();
+        var id = User("alice").Id;
+        var times = 0;
+        Host.Jellyfin.Before = step =>
+        {
+            if (step == "SetDisabledAsync")
+            {
+                Host.Jellyfin.NewToken(id);
+            }
+        };
+        Host.Jellyfin.After = step =>
+        {
+            // As when Jellyfin saves the user for a request that was already under way.
+            if (step == "SetDisabledAsync" && ++times == 1)
+            {
+                Host.Jellyfin.Change(id, u => u with { IsDisabled = false });
+            }
+        };
+        pocketId.Add(Alice with { Groups = [] });
+        await SyncAsync(pocketId);
+        AssertClosed(id, AccessState.Removed);
+        Assert.Equal(0, Host.Jellyfin.TokenCount);
+        Assert.Equal(2, times);
+    }
+
+    [Fact]
+    public async Task The_recovery_administrator_is_never_touched()
+    {
+        var recovery = Host.Jellyfin.Add("alice", admin: true);
+        Host.Configure(s => s with { RecoveryAdminId = recovery.Id });
+        var token = Host.Jellyfin.NewToken(recovery.Id);
+        using var pocketId = Host.NewSync();
+        foreach (var user in new[] { Alice, Alice with { Disabled = true }, Alice with { Groups = [] }, Alice })
+        {
+            pocketId.Add(user);
+            await pocketId.SyncAsync();
+        }
+
+        Assert.Equal(recovery, Assert.Single(Host.Jellyfin.Users));
+        Assert.Equal(recovery.Id, Host.Jellyfin.UserOfToken(token));
+        // A linked one cannot even be saved, so nothing that follows links can reach them.
+        Assert.Throws<InvalidOperationException>(() => Host.Store.Update(s => s.WithLink(new AccountLink
+        {
+            Person = Person("id-alice"), UserId = recovery.Id, LinkedAt = Host.Clock.GetUtcNow(),
+        })));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Someone_who_comes_back_by_signing_in_and_leaves_again_before_the_next_sync_is_closed(bool link)
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Groups["group-other"] = "Other";
+        pocketId.Allowed = [PluginHost.GroupId, "group-other"];
+        pocketId.Add(Bob);
+        pocketId.Add(Alice with { Groups = ["group-other"] });
+        await pocketId.SyncAsync();
+
+        // Pocket ID puts them into the group, they prove it to the plugin, and Pocket ID takes them out again.
+        Guid id;
+        if (link)
+        {
+            id = Host.Jellyfin.Add("alice").Id;
+            await Host.Accounts.LinkAsync(Person("id-alice"), "alice", id, Secrets.Hash(Host.Jellyfin.NewToken(id)));
+        }
+        else
+        {
+            id = await Host.Accounts.PrepareSignInAsync(
+                new PocketIdIdentity(Person("id-alice"), "alice", null) { AskedAt = Host.Clock.GetUtcNow() });
+        }
+
+        AssertOpen(id);
+        await pocketId.SyncAsync();
+        AssertClosed(id, AccessState.Removed);
+        AssertOpen(User("bob").Id);
+    }
+
+    [Fact]
+    public async Task Two_changes_of_the_group_at_the_same_time_do_not_mix()
+    {
+        using var pocketId = Host.NewSync();
+        pocketId.Add(Alice);
+        pocketId.Add(Bob);
+        await pocketId.SyncAsync();
+        for (var i = 0; i < 20; i++)
+        {
+            await Task.WhenAll(new[] { "id-alice", "id-bob" }.Select(member => pocketId.SendAsync(
+                HttpMethod.Put, "Groups/" + PluginHost.GroupId, FakePocketIdSync.GroupPayload(PluginHost.GroupId, "Family", [member]))));
+            Assert.NotEqual(User("alice").IsDisabled, User("bob").IsDisabled);
+        }
+    }
+
+    [Fact]
     public async Task People_who_were_never_let_in_are_forgotten_after_a_while()
     {
         using var pocketId = Host.NewSync();

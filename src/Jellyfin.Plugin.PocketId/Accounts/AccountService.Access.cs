@@ -282,10 +282,10 @@ public sealed partial class AccountService
     /// <summary>
     /// Takes access away: ends every session and disables the account. An administrator's account stays
     /// enabled, with a warning, so that nobody can lock everyone out of Jellyfin from Pocket ID.
+    /// The recovery administrator never gets here: the store refuses to save a link to them.
     /// </summary>
     private async Task CloseAsync(AccountLink link, AccessState access, Func<PocketIdState, PocketIdState> also)
     {
-        RequireNotRecoveryAdmin(link.UserId);
         var user = server.Find(link.UserId)!;
         var closing = link with
         {
@@ -304,7 +304,6 @@ public sealed partial class AccountService
     private async Task FinishClosingAsync(AccountLink link, Func<PocketIdState, PocketIdState> also)
     {
         var id = link.UserId;
-        RequireNotRecoveryAdmin(id);
         await server.EndAllSessionsAsync(id).ConfigureAwait(false);
         if (server.Find(id) is { IsAdministrator: false })
         {
@@ -333,15 +332,6 @@ public sealed partial class AccountService
             Closing = false,
             DisabledVersion = link.DisabledByPlugin ? server.GetDisabledVersion(id) : null,
         }));
-    }
-
-    /// <summary>They are never linked, so this only catches a mistake elsewhere.</summary>
-    private void RequireNotRecoveryAdmin(Guid id)
-    {
-        if (id == store.Current.Settings?.RecoveryAdminId)
-        {
-            throw new AccountProblemException(AccountProblem.RecoveryAdmin);
-        }
     }
 
     private async Task<bool> EnforceAllAsync()
