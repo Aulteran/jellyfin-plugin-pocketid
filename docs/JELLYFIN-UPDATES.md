@@ -120,6 +120,8 @@ For somebody who knows the code. Look at these parts of Jellyfin in the differen
 | In Jellyfin | Used by | See |
 |---|---|---|
 | `UserManager.AuthenticateUser`: who may sign in | `JellyfinServer.CheckSignIn` | [Signing in](ARCHITECTURE.md#signing-in) |
+| `UserManager.AuthenticateUser` without a session: what it counts and saves. `SessionManager`: the event after a wrong password | `JellyfinServer.CheckPasswordAsync` | [Linking one's own account](ARCHITECTURE.md#linking-ones-own-account) |
+| `SessionManager.RevokeUserTokens`, `ReportSessionEnded` | `JellyfinServer.EndAllSessionsAsync` | [Sessions](ARCHITECTURE.md#sessions) |
 | `UserManager.CreateUserAsync` | `JellyfinServer.CreateAsync` | [Accounts](ARCHITECTURE.md#accounts) |
 | `UserManager.UpdateUserAsync`, `UpdatePolicyAsync`, and the tables of users and permissions | `JellyfinServer` | [Changing a Jellyfin user](ARCHITECTURE.md#changing-a-jellyfin-user) |
 | The row version of a permission | `DisabledVersion` | [Assumptions](ASSUMPTIONS.md#jellyfins-row-version-of-the-disabled-setting) |

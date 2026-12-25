@@ -231,7 +231,55 @@ that is the same as disabled by hand: it stays disabled until an administrator e
 
 The caller proves the Jellyfin identity with an access token and the Pocket ID identity by signing in,
 in the same browser. `POST /PocketId/link` leaves a cookie that works once within two minutes. After Pocket ID, a page shows
-both names and the person has to confirm. The Jellyfin session must still exist then.
+both names, and the person confirms with the **password of the Jellyfin account**. The Jellyfin session must still exist then.
+
+An access token alone is not enough, because it can be stolen: somebody else in the group could link the account to themselves
+and would keep it after the session has ended.
+
+**Where the password is asked for.** On the last page, by `POST /PocketId/complete`. Only there it is known that everything else is in
+order, so nobody types it for nothing, and it goes no further than one request to Jellyfin's own address. It is in the body of
+that request and nowhere else: not in an address, cookie, ticket, log line, error or the state. Asking at `POST /PocketId/link` would mean
+to remember on the way through Pocket ID that it was right. The ticket that comes with it stands for one person, one
+Jellyfin user, one session and one browser, so a password never confirms anything else.
+
+**Jellyfin checks it**, with `UserManager.AuthenticateUser(…, isUserSession: false)`, as when somebody changes their own password.
+
+| | |
+|---|---|
+| A wrong password | Counts towards the account's limit of failed logins, and Jellyfin disables the account when it is reached. The plugin raises the event that Jellyfin's login raises, so the dashboard's activity shows it |
+| Disabled account, remote access, access schedule | Refused as at the login page |
+| A right password | Sets the count of failed logins back to 0, as a login does. It makes no session, changes no time of last login and does not save the whole user |
+| Tries | Five wrong ones for each confirmation, one at a time. The time for the page does not start again. Then the person starts again at Pocket ID |
+| Time | One minute at most, because another plugin's provider may ask a server elsewhere. Nobody else waits for it |
+
+Everything else is checked first, so that nobody can try passwords here who could not link anyway, and once more after it.
+
+**Without a password that Jellyfin can check** an administrator has to make the link. That is so if the account has none, if
+passwords are refused for it, or if its authentication provider is missing. `POST /PocketId/link` already says so
+(`password_not_usable`). An empty password is refused before Jellyfin sees it, because Jellyfin accepts it for an account without one.
+
+**An administrator needs no password** for `PUT links/{userId}`, not for their own account either. Asking there would protect nothing: whoever has
+an administrator's session can link any other account, make a new administrator or an API key, and install plugins.
+
+### Removing a link
+
+`DELETE links/{userId}` ends **every** session of the account, also those from a password or Quick Connect and those from before the link.
+The account stays as it is: enabled or disabled, with its settings, history and password setting. An account of a person whose access was
+just being taken away is closed first, because without the link nobody would finish that.
+
+1. In one write, the link is removed and the account is noted in `Ending`. Every way that removes a link uses `WithoutLink`, which does both.
+2. All sessions are ended and looked for again, up to three times. Jellyfin saves a session after a request, so one in use can come back.
+3. The note is removed.
+
+If step 2 fails or Jellyfin stops, the note stays. The answer is then 202 and not 204, and there is the warning `signOutPending`. The start of the plugin, every
+sync, a second `DELETE` and a new link for the account finish it. The account cannot be linked again before.
+
+A sign-in under way finds no link, or the mark that `DELETE` leaves for the person, and stops. A request to link needs its session, which has ended.
+
+Removing a link is no way to shut somebody out, because the account stays open. To do that, disable the account.
+
+How the person gets in afterwards depends on the [passwords setting](#passwords), which removing a link does not change. With Pocket ID they get a
+new account, or wait if the username is taken, until the account is linked again.
 
 ### Administrators
 
@@ -244,7 +292,7 @@ All below `/PocketId/admin`, only for Jellyfin administrators and API keys:
 | `POST connection-test` | Reads the published settings and keys of `{"issuerUrl"}`, or of the stored issuer. See [below](#the-connection-test) |
 | `GET login-button`, `POST login-button`, `DELETE login-button` | The [button on the login page](#the-login-button) |
 | `GET settings`, `PUT settings` | Settings, and the addresses for Pocket ID. The client secret is never returned; leave it out to keep it. The recovery administrator can be replaced, not removed |
-| `GET links`, `PUT links/{userId}`, `DELETE links/{userId}` | Links. `PUT` takes `{"subject": "<Pocket ID user ID>"}`. `DELETE` also ends the sessions started with the link |
+| `GET links`, `PUT links/{userId}`, `DELETE links/{userId}` | Links. `PUT` takes `{"subject": "<Pocket ID user ID>"}`. `DELETE` also [ends every session](#removing-a-link) of the account, the caller's too if it is their own. 204, or 202 if some may still be open |
 | `GET waiting` | People who wait |
 | `POST waiting/create` | Creates the account under another name: `{"subject", "username"}`. It stays disabled until the person signs in or the next sync confirms them |
 | `POST waiting/dismiss` | Forgets the person until they sign in again or the next sync |
@@ -266,6 +314,7 @@ first kind `username` and `since`:
 | `recoveryAdministratorNoRemoteAccess` | The recovery administrator may not connect from outside the local network |
 | `recoveryAdministratorSchedule`, `recoveryAdministratorClosedNow` | The recovery administrator has an access schedule. The second one: it shuts them out at this moment |
 | `passwordSettingPending` | This account could not be made to fit the password setting yet. The plugin keeps trying |
+| `signOutPending` | The link of this account was removed and some of its sessions may still be open. The plugin keeps trying |
 | `passwordRefusedOutsideSetting` | This account has the refusing provider although the setting does not say so. Saving the setting again repairs it |
 | `setupAccountLeftOver` | An unfinished account that is not needed any more. An administrator can delete it |
 | `linkedToOtherIssuer` | This many links belong to another issuer and do not work |
@@ -321,6 +370,9 @@ administrator. When an administrator clicks "Add the button", `LoginButton` puts
 For each session the state holds the Pocket ID session (`sid`), the Jellyfin user and device, and the
 SHA-256 hash of the access token. Device IDs are not enough: a browser keeps its ID for later
 sessions. Records of ended sessions are removed at start and at each sign-in.
+
+To end all sessions of a user, `EndAllSessionsAsync` revokes the tokens and then closes what is still connected. Jellyfin closes only the web
+sockets of the devices that the tokens were made for, but a client can name another device when it opens one.
 
 ### Pictures
 

@@ -14,6 +14,9 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
   everything as it was.
 - **Your own limits stay.** A new account can see all libraries. What you change by hand in Jellyfin is kept.
 - **Accounts that exist already** are never taken over because of a name. You link them.
+- **Linking your own account takes your Jellyfin password**, so that somebody with a stolen session cannot take the account. Whoever has no
+  password that works is linked by an administrator.
+- **Removing a link signs the person out everywhere**, also on TVs. The account itself stays as it is.
 - **Passwords as you like.** Leave them on, refuse them for some people, or refuse them for everybody but one recovery
   administrator, who can always get in.
 - **Profile pictures** are copied from Pocket ID after a sign-in. One that somebody set in Jellyfin stays.

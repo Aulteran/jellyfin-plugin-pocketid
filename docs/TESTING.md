@@ -34,11 +34,11 @@ without a filter. `verify` runs the rounds in this order:
 | `Scim` | Pocket ID syncs to the plugin |
 | `NewAccounts` | Accounts are created while others watch and try to sign in to them |
 | `SignOut` | Pocket ID ends sessions |
-| `Passwords` | Passwords are refused and allowed again. Every test ends with the mode `Allow` |
+| `Passwords` | Passwords are refused and allowed again. Linking one's own account, with wrong passwords, the lockout and stolen sessions. Every test ends with the mode `Allow` |
 | `BeforeStop` | Leaves accounts for the next rounds, and passwords refused |
 | `PasswordsRestarted` | Jellyfin was restarted. Runs again after the next round |
 | `Disabled` | The plugin was disabled on Jellyfin's plugin page |
-| `Stopped` | Jellyfin runs without the plugin. Accounts are changed by hand |
+| `Stopped` | Jellyfin runs without the plugin. Accounts are changed by hand. The state is written as a crash leaves it in the middle of removing a link |
 | `AfterStop` | The plugin is back |
 | `Logs` | Last: searches Jellyfin's logs for every secret the earlier rounds saw |
 
@@ -56,7 +56,7 @@ A round in which no test runs fails. `verify` proves that first, with a round th
 ### The log search
 
 The lab sets Jellyfin to log the address of every request, and everything the plugin and its libraries
-say. The lab's test browser writes each code, state, nonce, cookie, ticket and access token to
+say. The lab's test browser writes each code, state, nonce, cookie, ticket, access token and password for a link to
 `data/run/secrets-seen.json`, and the SCIM tests write their tokens there. The `Logs` round looks for them, for the client secret and for anything shaped like an
 ID token. It leaves out one line, which is Jellyfin's own: `Logging out access token ...`.
 
@@ -71,11 +71,12 @@ for every new Jellyfin version:
    At Pocket ID choose "Other ways to sign in" and use a one-time code from its admin API.
 3. The settings page must open, signed in. Load `/web/` again: still signed in.
 
-4. Link an account: with a password session, `POST /PocketId/link` and open the returned address. The
-   page must name both accounts, and "Link accounts" must link them.
+4. Link an account: with a password session, `POST /PocketId/link` and open the returned address, once 375 pixels wide and once on a wide
+   screen. The page must name both accounts. With the keyboard only: an empty password is not sent; after a wrong one the page
+   says so, empties the field and puts the focus there; the right one links them and opens Jellyfin.
 
 Done on 2026-12-25 in a Chromium browser: steps 1 to 3 with Jellyfin 12.0, steps 2 to 4 with 12.4 (there
-opening the home page). Not tried: Safari, Firefox, a phone, HTTPS behind a proxy.
+opening the home page). Not tried: Safari, Firefox, a phone, HTTPS behind a proxy, a password manager.
 
 The admin page's script does not run in an automated test either. Do this after a change in `Admin/Page` or `LoginButton.cs`,
 and for every new Jellyfin version:
@@ -86,8 +87,10 @@ and for every new Jellyfin version:
 3. Open a confirmation with the keyboard only. A frame must show where the focus is. Escape must close it without doing anything, and the
    focus must be back on the button.
 4. In Pocket ID, give the client a second group whose friendly name is `<img src=x onerror=alert(1)>`, and sync. The page must show it as text.
-5. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
-6. Follow [Installing](INSTALL.md) and [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, not `all`), with a new
+5. Remove the link of another account, then of your own. The question must say who is signed out and how they get in again, and the result must be
+   in sight without scrolling. After your own, the page must offer "Sign in again", which leads to the login page.
+6. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
+7. Follow [Installing](INSTALL.md) and [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, not `all`), with a new
    group and client made in Pocket ID's pages. The names of the buttons there change with Pocket ID's versions.
 
 To see a picture in Jellyfin's own pages: sign in with Pocket ID, change the picture in Pocket ID, sign in again and look at the user menu.
