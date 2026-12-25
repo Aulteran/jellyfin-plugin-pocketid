@@ -103,7 +103,7 @@ All of this is in `$POCKETID_LAB/data`, or `data-2` and so on:
 | Server | Seeded with |
 |---|---|
 | Jellyfin | `lab-admin` and `lab-recovery` (administrators), `lab-viewer` and `lab-local` (ordinary); libraries Movies and Shows |
-| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback`, also below `/lab-base` |
+| Pocket ID | `lab-admin` (administrator), `lab-alice` and `lab-bob` (in the group `jellyfin-users`), `lab-outsider` (not in it); the client "Jellyfin lab", limited to that group, with the callback `/PocketId/callback`, also below `/lab-base`, and the logout address `/PocketId/backchannel-logout` |
 
 The plugin is set up with this client, the group `jellyfin-users` and `lab-recovery` as recovery
 administrator.
@@ -119,7 +119,8 @@ one, with a new token, and remove it. To try it by hand:
 2. In Pocket ID, open the client "Jellyfin lab" and enter `http://localhost:18096/PocketId/scim/v2` and the token
    under SCIM. "Sync now" syncs at once.
 
-There is no back-channel logout address yet, because the plugin does not have that endpoint yet.
+Signing out of Pocket ID, or losing access there, ends sessions in the lab's Jellyfin at once. Data from an older lab
+does not have the logout address: `reset` first.
 
 ## Safety
 

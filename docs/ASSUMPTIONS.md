@@ -144,10 +144,49 @@ Evidence: real logout tokens arrived as `application/x-www-form-urlencoded`, and
 matched Pocket ID's published keys. They have `typ: logout+jwt`, last 120 seconds, and contain `iss`,
 `aud`, `sub`, `iat`, `exp`, `jti` and `events`, plus `sid` when they are about one session.
 
-| What happened | Tokens sent |
-|---|---|
-| Person signed out of Pocket ID | One with `sid` |
-| Person removed from the group while still signed in to Pocket ID | One without `sid`, **and** one with `sid` for the live session |
+| What happened, to someone still signed in to Pocket ID | Tokens sent | Still has access |
+|---|---|---|
+| Signed out of Pocket ID in one browser | One with that browser's `sid` | Yes |
+| Took back their consent on their own page in Pocket ID | One with `sid` **and** one without | **Yes** |
+| The client was disabled in Pocket ID | One with `sid` and one without | **Yes**, once it is enabled again |
+| Removed from the group | One with `sid` and one without | No |
+| Disabled in Pocket ID | One with `sid` and one without | No |
+| Deleted in Pocket ID | One with `sid` and one without | No |
 
-In the second case the two arrive in either order, so the receiver must handle both without error.
-Pocket ID notifies only clients that the person has signed in to at least once.
+The `SignOut` round prints this. The two arrive in either order, so the receiver must handle both without error.
+A token without `sid` therefore does not prove that somebody lost access. After taking back the consent the
+Pocket ID session goes on, and the next sign-in has the **same `sid`** as the logout token.
+
+- Every token has a `kid`. No token had a `nonce`.
+- Pocket ID tried again after 503: three attempts in all, about 2 and 3 seconds apart, each with a new `jti`. From its
+  source: it does so for 408, 429 and 5xx only, and waits 10 seconds for an answer.
+- **When one change concerns many people, Pocket ID 3.4.0 does not send every token soon.** Everyone below had one session and
+  was removed from the group in one request. The plugin answered 200 to every token that came. The missing ones did not
+  come within 150 seconds, but some did with the next change. Pocket ID then logs `Lease was lost for alarm`. Measured on 2026-12-25 with
+  Jellyfin 12.0 on one computer:
+
+  | People at once | Tries | Everybody signed out |
+  |---|---|---|
+  | 1, 2, 4 | 30, 12, 8 | Always, within 0.2 seconds |
+  | 8 | 5 | Once. Otherwise one or two people stayed signed in |
+  | 16 | 3 | Twice. Three people stayed signed in once |
+  | 40 | 1 | No, 13 people stayed signed in. When the client was disabled, up to 20 |
+- It notifies only clients that the person has signed in to at least once (source).
+
+## Jellyfin and passwords
+
+Read in the source of 12.0 and 12.4, where this code is the same, and shown by the rounds `Passwords` and `Stopped`:
+
+| | |
+|---|---|
+| Ways to send a password | `POST /Users/AuthenticateByName` and the older `POST /Users/{id}/Authenticate?pw=`. The old prefixes `/emby` and `/mediabrowser` give 404 |
+| Empty password | Accepted by the first for an account that has none. The older address always answers 400 |
+| Provider throws `AuthenticationException` | 401. Counted as a wrong password |
+| Provider throws `SecurityException` | 403. Not counted |
+| Provider is missing (plugin removed) | 401. Counted. Setting a password reports success and does nothing |
+| `LoginAttemptsBeforeLockout` reached | Jellyfin disables the account, an administrator's too. The number of wrong ones goes back to 0 at the next right one |
+| `LoginAttemptsBeforeLockout` is 0 or -1 | 0 means three, -1 no limit (source). New users have -1 |
+| Disabled account | 403 for any password, right or wrong. Not counted |
+| Unknown name, or account without a provider | Every enabled provider is asked in turn (source) |
+| "Forgot password" | The PIN from a file on the server becomes the password, through the account's provider |
+| Quick Connect | Asks no provider |

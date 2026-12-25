@@ -32,7 +32,12 @@ without a filter. `verify` runs the rounds in this order:
 | `Probe` | The probe plugin is loaded too |
 | `ProbeRemoved` | After `unload-probe` |
 | `Scim` | Pocket ID syncs to the plugin |
-| `ScimBeforeStop`, `ScimStopped`, `ScimAfterStop` | Accounts are changed by hand while Jellyfin runs without the plugin |
+| `SignOut` | Pocket ID ends sessions |
+| `Passwords` | Passwords are refused and allowed again. Every test ends with the mode `Allow` |
+| `BeforeStop` | Leaves accounts for the next rounds, and passwords refused |
+| `PasswordsRestarted` | Jellyfin was restarted |
+| `Stopped` | Jellyfin runs without the plugin. Accounts are changed by hand |
+| `AfterStop` | The plugin is back |
 | `Logs` | Last: searches Jellyfin's logs for every secret the earlier rounds saw |
 
 A round in which no test runs fails. `verify` proves that first, with a round that does not exist.
@@ -90,6 +95,18 @@ These are in `tests/Jellyfin.Plugin.PocketId.Tests/Support`.
 In the lab tests, **`JellyfinBrowser`** does the same as `TestBrowser` at the real servers.
 **`ScimRecorder`** stands between Pocket ID and Jellyfin. It writes down every request with its answer, which is
 how the tests count what a sync sent, and it can lose answers.
+
+**`LogoutRecorder`** does this for logout tokens, and can fail so that Pocket ID tries again.
+
+The lab tests act as `lab-recovery`, whose password works in every mode. `Lab.JellyfinAdminTokenAsync` always uses the same
+device, and Jellyfin ends a device's older session at a new sign-in: take a token from `AdminTokenAsync` when it has to last.
+
+### Servers in tests
+
+Start them with **`LocalPort`**, on both 127.0.0.1 and ::1. `http://localhost` tries ::1 first. With a server on
+127.0.0.1 only, macOS can give the client the very port it is connecting to. The connection then goes to the client itself, which
+reads its own request as the answer. That is rare, and more likely when many tests run at once. It is the most likely reason why
+`A_bad_ID_token_is_refused_for_its_own_reason` once failed: the effect was shown on its own, but not caught in that test.
 
 ## The probe plugin
 

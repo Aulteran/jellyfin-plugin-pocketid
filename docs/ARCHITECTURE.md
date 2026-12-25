@@ -2,9 +2,9 @@
 
 This is an unofficial plugin. It is not part of the Jellyfin or Pocket ID projects.
 
-**State now:** in the lab, people can sign in with Pocket ID, accounts can be linked, and Pocket ID can
-create, disable and enable accounts over SCIM. There is no login button, settings page, logout or
-password control yet, so it is not ready for use. This page records what is built and what the later
+**State now:** in the lab, people can sign in with Pocket ID, accounts can be linked, Pocket ID can
+create, disable and enable accounts over SCIM and sign people out, and passwords can be refused. There is no
+login button or settings page yet, so it is not ready for use. This page records what is built and what the later
 parts must respect.
 
 ## Repository
@@ -27,8 +27,8 @@ parts must respect.
 | `Accounts/` | The only code that creates, links, enables, disables or signs in to Jellyfin accounts | Built |
 | `Admin/` | Endpoints for administrators | Built, without a page |
 | `Scim/` | Takes in people and groups from Pocket ID | Built |
-| Logout receiver | Ends Jellyfin sessions when Pocket ID says so | Planned |
-| Password control | An authentication provider that always refuses, and the setting that uses it | Planned |
+| `SignOut/` | Ends Jellyfin sessions when Pocket ID says so | Built |
+| `Passwords/` | An authentication provider that always refuses. `Accounts/` gives it to accounts | Built |
 | Admin page | Setup, waiting accounts, warnings, login button | Planned |
 
 One value joins them: `sub` in ID tokens, `externalId` in SCIM and `sub` in logout tokens are all the
@@ -49,8 +49,8 @@ plain text, because Jellyfin has no protected storage for plugins.
   It never starts empty. To repair it, stop Jellyfin, look at both files, and copy the backup over the
   file, or move both away to start again without links.
 - A new field needs a default, or a new `SchemaVersion` with a conversion. Unknown fields are damage.
-  Version 2 added SCIM. A file of version 1 is converted when it is read; an older plugin refuses a
-  file of version 2.
+  Version 2 added SCIM and version 3 the password setting. An older file is converted when it is read; an
+  older plugin refuses a newer file.
 - Settings are not in Jellyfin's plugin configuration. Its generic endpoint
   `/Plugins/{id}/Configuration` returns the whole configuration to administrators and accepts changes without checking
   them, and Jellyfin silently replaces a damaged file with defaults. So `PluginConfiguration` stays empty.
@@ -110,7 +110,7 @@ Jellyfin itself logs an access token when a session ends (`Logging out access to
 ## Accounts
 
 `AccountService` lets one change through at a time. Everything that changes an account or a link goes
-through it; logout must too.
+through it, logout too.
 
 Jellyfin makes a new account enabled and without a password. So the plugin:
 
@@ -152,7 +152,8 @@ Jellyfin saves the whole user when it notes their last activity, which can undo 
 meanwhile. The start of the plugin, and the start of every sync, finish what was cut off.
 
 A Jellyfin **administrator** is signed out everywhere and not disabled. `AdminKeptSince` is the
-warning for the admin page. They can still sign in with a password.
+warning for the admin page. Their password goes on working in the mode `Allow`, and in `RefuseSelected`
+unless they are selected. In `RefuseEveryone` it is refused.
 
 **`DisabledByPlugin`** says whose decision the disabled account is. Only then may the plugin enable it:
 
@@ -178,6 +179,9 @@ is enabled when access is back.
 
 An answer from Pocket ID that is older than the loss of access (`AskedAt`) does not give it back.
 
+Jellyfin itself disables an account after too many wrong passwords, if a limit is set. For the plugin
+that is the same as disabled by hand: it stays disabled until an administrator enables it.
+
 ### Linking one's own account
 
 The caller proves the Jellyfin identity with an access token and the Pocket ID identity by signing in,
@@ -196,11 +200,21 @@ All below `/PocketId/admin`, only for Jellyfin administrators and API keys:
 | `GET waiting` | People who wait |
 | `POST waiting/create` | Creates the account under another name: `{"subject", "username"}`. It stays disabled until the person signs in or the next sync confirms them |
 | `POST waiting/dismiss` | Forgets the person until they sign in again or the next sync |
-| `GET warnings` | Administrators who lost access in Pocket ID and whose account is still enabled |
+| `GET passwords`, `PUT passwords` | Whose password is refused: `{"mode", "selected"}`. See [Passwords](#passwords) |
+| `GET warnings` | What an administrator should know about; see below |
 | `GET scim` | Whether SCIM is on, the address for Pocket ID, the last contact, the last problem, and the groups Pocket ID sent |
 | `POST scim/token`, `DELETE scim/token` | Makes a token, shown only in this answer, or revokes it |
 
 To give a waiting person an existing account, use `PUT links/{userId}`.
+
+A warning has a `kind`, a `userId`, and for the first kind also `username` and `since`:
+
+| `kind` | Means |
+|---|---|
+| `administratorWithoutAccess` | A linked administrator lost access in Pocket ID. The account is still enabled |
+| `recoveryAdministratorUnusable` | Passwords are refused and the recovery administrator could not sign in with one now |
+| `passwordSettingPending` | This account could not be made to fit the password setting yet. The plugin keeps trying |
+| `passwordRefusedOutsideSetting` | This account has the refusing provider although the setting does not say so. Saving the setting again repairs it |
 
 ### Sessions
 
@@ -279,6 +293,127 @@ If Pocket ID is set to leave groups out, nobody gets access and `GET scim` says 
   sync was reported as failed and went on in Jellyfin; the second one completed it and the third was quiet.
 - People who were never let in are forgotten 30 days after Pocket ID last sent them.
 
+## Signing out
+
+`POST /PocketId/backchannel-logout` is the client's "back-channel logout URL" in Pocket ID. It takes a form
+with one `logout_token`, at most 16 KB, from anyone.
+
+| Token | What ends |
+|---|---|
+| With `sid` | The Jellyfin sessions started from this Pocket ID session. Not a TV that was let in with Quick Connect, nor another browser |
+| Without `sid` | Every session of the person, however it began. Not of a person whose account is not linked |
+
+**It never changes the stored access.** Pocket ID sends a token without `sid` when somebody loses access, but
+the same one when somebody only takes back their consent on Pocket ID's own page, or when the client is
+disabled for a moment, while they are still in the group. Nothing in the token tells these apart. If the
+plugin took it for a loss of access, it would disable accounts of people who still have it. For Pocket ID nothing
+changed then, so the next sync that corrects it could be an hour away. So the sessions end at once, and the account is
+disabled by SCIM: about five minutes later, at "Sync now", or at the hourly sync. In between the person
+cannot sign in with Pocket ID, which refuses them, but **can with a Jellyfin password if theirs is allowed**.
+
+Answers matter, because Pocket ID tries again (three times in all) only after 408, 429 and 5xx:
+
+| Answer | When |
+|---|---|
+| 200 | Done. Also when the person or session is not known |
+| 400 | The token is wrong or was used before |
+| 503 | The keys, the stored data or Jellyfin failed. Nothing is remembered as used |
+
+**Checks**, in `LogoutTokenReader`: algorithm, `typ`, `kid`, issuer, audience (exactly this client), `iat`, `exp`
+(one minute of tolerance, at most 10 minutes of life), the logout event, no `nonce`, a usable `sub` or `sid`, `jti`,
+and the signature. A `sid` that is there but not usable is an error, not a missing one: otherwise it would
+end every session.
+
+**Cost.** Everything but the signature is checked first and needs no request. The keys are kept for 10
+minutes. They are fetched again for an unknown `kid`, but never twice within 5 seconds, and requests that
+arrive meanwhile share one fetch. So a flood costs Pocket ID one small request every 5 seconds. One line a
+minute says in the log why tokens are refused.
+
+**Memory.** `RecentMarks` remembers used `jti`s until they expire, and which people and sessions were signed out
+for 20 minutes. There is room for 10,000 of each. Only tokens with a right signature get that far. When it is
+full, the sessions still end, and the answer is 503.
+
+**A sign-in under way.** A logout can come after the ticket and before the Jellyfin session exists, or before the
+first sign-in has made an account. So a sign-in that began (`StartedAt`) before the logout starts no session and
+says "Please start again". One that began later is not affected, even with the same `sid`: after taking back
+their consent, a person goes on in the same Pocket ID session.
+
+**Many at once.** When about eight people or more lose access in one change, Pocket ID 3.4.0 does not send all their tokens
+([measured](ASSUMPTIONS.md#g-back-channel-logout-to-localhost)). The others' sessions end at the next sync, so SCIM is the safety net, and a sign-out
+without it is not certain.
+
+**Not reached:** Pocket ID tells only clients that a person has signed in to. Someone who came by SCIM and only ever
+used a password gets no token. Their sessions end at the next sync.
+
+## Passwords
+
+`PUT /PocketId/admin/passwords` with `{"mode": "RefuseSelected", "selected": ["<Jellyfin user ID>"]}`. Leave
+`selected` out to keep the list. The answer has the setting and `pending`, the accounts that could not be
+changed yet.
+
+| `mode` | Who can use a password |
+|---|---|
+| `Allow` | Everyone. The default |
+| `RefuseSelected` | Everyone but those selected |
+| `RefuseEveryone` | The recovery administrator only. Accounts made later are refused too |
+
+A refused account gets the authentication provider `RefusingAuthenticationProvider`. Every way to use a
+password in Jellyfin asks the account's provider: the web client, apps, and the older
+`/Users/{id}/Authenticate`. The answer is 403. Quick Connect and signing in with Pocket ID do not ask it. The setting
+ends no session.
+
+- **403 and not 401.** Jellyfin counts a 401 as a wrong password and disables the account after too many. An old
+  app that keeps sending a saved password would lock its owner out. A 403 is not counted. Allowed accounts
+  keep Jellyfin's protection as it is. The price: a 403 shows that the account exists, as Jellyfin's own
+  answer for disabled accounts does.
+- **Undoing.** `PasswordState.Refused` holds each account's provider, and whether it had no password. It is saved in the
+  same write as the setting, before any account is changed. Then one account after the other is changed. What
+  failed or was cut off is done at the start of the plugin, at every sync, after a change of a user, and before any
+  password is checked. If it still fails then, `UserEditFilter` answers 403 itself.
+- **No password.** Jellyfin accepts an empty password for an account that has none. An account that had none before
+  gets that back exactly. Any other account without one, such as one made while passwords were refused, gets a
+  random password when they are allowed again.
+- **Changing a password** while it is refused: an administrator, or the PIN of "Forgot password", stores a new one, which
+  works once passwords are allowed. The person cannot, because Jellyfin checks the old one first. Removing the
+  password is refused with 400.
+- **The provider must stay** in its namespace and keep its name: Jellyfin stores its full name with each account.
+
+### The recovery administrator
+
+Passwords can be refused only when one is chosen, is an enabled administrator, is not linked, has a password and uses
+Jellyfin's own provider. While they are refused:
+
+| What happens | Result |
+|---|---|
+| Another one is chosen | The new one's password is allowed before the old one's is refused |
+| Someone demotes, disables or deletes them, or changes their provider, through Jellyfin's API | 409 `recovery_admin_needed`, nothing changes |
+| Someone removes their password | Jellyfin refuses that for every administrator (400) |
+| Someone links them | Refused, in every mode |
+| Jellyfin locks them after too many wrong passwords, or something changes them around the API | Not prevented. `GET warnings` says so |
+
+Jellyfin has no limit on wrong passwords unless one is set for the user. **Set none for the recovery
+administrator**, or anyone who knows the name can lock them out.
+
+### Without the plugin
+
+This is what happens when the plugin is removed or disabled while passwords are refused. The rounds `Stopped` and
+`AfterStop` show it.
+
+- The recovery administrator, and everyone whose password was not refused, signs in as always.
+- Refused accounts stay closed. Jellyfin does not find their provider and answers 401. **It now counts these as wrong passwords**, so an
+  account with a limit is disabled after that many.
+- Setting a new password for such an account **reports success and does nothing**.
+- To open one, choose "Default" as authentication provider on the user's page. The old password then works again. For an account
+  made by the plugin nobody knows it: set a new one, after choosing the provider. An account that never had
+  a password then accepts an empty one, so set one there too.
+- When the plugin is back, the setting holds again, also for accounts opened by hand meanwhile.
+
+So before uninstalling: set the mode to `Allow` and see that `pending` is empty.
+
+If only the plugin's data is lost, refused accounts stay refused and are listed as `passwordRefusedOutsideSetting`. Saving the
+setting gives them Jellyfin's provider. While the data is damaged, the plugin does not know the mode: accounts
+that were refused stay so, and one made by hand in that time is open until the data is repaired.
+
 ## Facts to build on
 
 Each is shown in [Assumptions](ASSUMPTIONS.md).
@@ -288,6 +423,8 @@ Each is shown in [Assumptions](ASSUMPTIONS.md).
 - `[AllowAnonymous]` on a controller overrides `[Authorize]` on its actions. Put it on actions.
   `ControllerRulesTests` fails if an action has neither.
 - Expect logout tokens with and without `sid` for the same event, in any order.
+- Jellyfin's web client shows "not authorized, contact the administrator" for a 403 and "invalid username or
+  password" for a 401.
 
 ## Packaging
 
