@@ -232,7 +232,7 @@ What people watched or changed after the backup is lost.
 from there on, which `verify` shows. A new Jellyfin alone is no reason to raise them: people with an older one would get no further versions of the plugin.
 
 Raise them when the plugin needs something that only a newer Jellyfin has, or when Jellyfin changed something so that one build cannot work on both. Then change the four numbers from
-[Build it against the new version](#build-it-against-the-new-version) in the repository itself and commit the new `packages.lock.json` files. Raise the plugin's version clearly, such as from 1.2.0 to 2.0.0, and say in the changelog which Jellyfin it needs
+[Build it against the new version](#build-it-against-the-new-version) in the repository itself and commit the new `packages.lock.json` files. Start a new line of the plugin's version, such as from 12.0.5 to 12.4.1, and say in the changelog which Jellyfin it needs
 now. The repository file keeps the older versions, so people with an older Jellyfin still get the last one that fits.
 
 ## Record
@@ -241,7 +241,8 @@ Rehearsals of these steps, newest first.
 
 ### Jellyfin 12.0 to 12.4, on 2026-12-25
 
-In the lab, on macOS with Apple silicon, with Pocket ID 3.4.0 and version 1.0.0 of the plugin before its release.
+In the lab, on macOS with Apple silicon, with Pocket ID 3.4.0 and a build of the plugin from before its first release, then numbered 1.0.0. The first release is
+numbered 12.0.1.
 
 | What | Result |
 |---|---|

@@ -306,6 +306,22 @@ class PackageCase(unittest.TestCase):
         self.assertEqual(meta["changelog"], package.read_changelog()[2])
         self.assertNotIn("changelog", package.read_meta(), "CHANGELOG.md is the only place for it.")
 
+    def test_the_zip_has_the_picture_that_meta_names(self):
+        with zipfile.ZipFile(package.build_package(self.folder, self.folder / "out")) as zipped:
+            meta = json.loads(zipped.read("meta.json"))
+            self.assertEqual(meta["imagePath"], "logo.png")
+            self.assertEqual(zipped.read("logo.png"), package.LOGO.read_bytes())
+
+    def test_a_missing_picture_stops_the_build(self):
+        with mock.patch.object(package, "LOGO", self.folder / "none.png"):
+            with self.assertRaisesRegex(package.PackageError, "picture logo.png, which is not in the package"):
+                package.build_package(self.folder, self.folder / "a")
+        meta = package.read_meta()
+        with mock.patch.object(package, "read_meta", return_value={**meta, "imagePath": "other.png"}):
+            with self.assertRaisesRegex(package.PackageError, "picture other.png"):
+                package.build_package(self.folder, self.folder / "b")
+        self.assertEqual(list(self.folder.glob("*/*.zip")), [])
+
     def test_every_place_has_the_same_version(self):
         self.assertEqual(package.check_version(), self.version)
         guides = "".join(f.read_text(encoding="utf-8") for f in (package.REPO / "docs").glob("*.md"))
@@ -350,14 +366,17 @@ class PackageCase(unittest.TestCase):
     def test_the_repository_file_is_what_Jellyfin_reads(self):
         archive = self.release()
         url = f"https://example.com/v1/pocketid_{self.version}.zip"
-        [entry] = release.repository(archive, url)
+        image = "https://example.com/v1/docs/assets/logo.png"
+        [entry] = release.repository(archive, url, image)
         self.assertEqual(entry["guid"], package.read_meta()["guid"])
+        self.assertEqual(entry["imageUrl"], image)
         self.assertEqual(entry["versions"], [{
             "version": self.version, "changelog": "What is new.", "targetAbi": package.read_meta()["targetAbi"], "sourceUrl": url,
             "checksum": hashlib.md5(archive.read_bytes()).hexdigest(), "timestamp": "2026-01-31T12:00:00Z"}])
 
         older = {**entry["versions"][0], "version": "0.9.10.0"}
-        [both] = release.repository(archive, url, [{**entry, "versions": [older]}])
+        [both] = release.repository(archive, url, image, [{**entry, "versions": [older]}])
+        self.assertEqual(both["imageUrl"], image)
         self.assertEqual([v["version"] for v in both["versions"]], [self.version, "0.9.10.0"])
         for wrong, previous, message in (
                 (url, [entry], "already has"),
@@ -366,7 +385,15 @@ class PackageCase(unittest.TestCase):
                 ("http://example.com/a.zip", None, "https"),
                 ("https://example.com/a", None, "end in .zip")):
             with self.subTest(message), self.assertRaisesRegex(package.PackageError, message):
-                release.repository(archive, wrong, previous)
+                release.repository(archive, wrong, image, previous)
+        for wrong, message in (
+                ("http://example.com/logo.png", "picture must begin with https"),
+                ("https://example.com/other.png", "end in /logo.png"),
+                ("https://example.com/notlogo.png", "end in /logo.png"),
+                ("", "picture must begin with https")):
+            with self.subTest(wrong), self.assertRaisesRegex(package.PackageError, message):
+                release.repository(archive, url, wrong)
+        release.repository(archive, url, "http://localhost:1/logo.png")
 
     def test_the_catalogue_of_the_lab_offers_the_older_and_then_the_current_package(self):
         (self.folder / "lab").mkdir()
@@ -378,6 +405,7 @@ class PackageCase(unittest.TestCase):
             lab_module.offer(lab, files, archive, offered)
             [entry] = json.loads(files[lab_module.CATALOGUE_PATH])
             [found] = entry["versions"]
+            self.assertEqual(files[lab_module.urllib.parse.urlsplit(entry["imageUrl"]).path], package.LOGO.read_bytes())
             self.assertEqual((found["version"], found["checksum"]), (expected, package.md5(packed)))
             self.assertEqual(files[lab_module.urllib.parse.urlsplit(found["sourceUrl"]).path], packed.read_bytes())
 
@@ -417,6 +445,12 @@ class WorkflowCase(unittest.TestCase):
         text = self.workflows()["draft-release.yml"]
         self.assertEqual(re.findall(r"gh release (?:create|edit|upload|delete).*", text),
                          ['gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" \\'])
+
+    def test_the_draft_names_the_picture_at_the_tag_of_the_release(self):
+        self.assertIn('--image "https://raw.githubusercontent.com/$GH_REPO/v$VERSION/docs/assets/logo.png"',
+                      self.workflows()["draft-release.yml"])
+        self.assertTrue(package.LOGO.is_file())
+        self.assertEqual(package.LOGO.relative_to(package.REPO).as_posix(), "docs/assets/logo.png")
 
     def test_no_value_is_put_into_a_command_by_the_workflow_itself(self):
         # ${{ }} in a command is replaced before the shell reads it, so a branch's name could be a command.

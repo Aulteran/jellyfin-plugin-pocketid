@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-labelledby="title">
+<title id="title">Pocket ID for Jellyfin: a glowing doorway with a play symbol</title><defs>
+<linearGradient id="wall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#10231f"/><stop offset="1" stop-color="#1f443e"/></linearGradient>
+<linearGradient id="door" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0c9"/><stop offset="1" stop-color="#ffb14e"/></linearGradient>
+<linearGradient id="spill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb14e" stop-opacity=".8"/><stop offset="1" stop-color="#ffb14e" stop-opacity=".08"/></linearGradient>
+<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="640" cy="350" r="430"><stop offset="0" stop-color="#ffb14e" stop-opacity=".42"/><stop offset="1" stop-color="#ffb14e" stop-opacity="0"/></radialGradient>
+</defs><rect width="1280" height="720" fill="url(#wall)"/><rect y="560" width="1280" height="160" fill="#0b1716"/><rect width="1280" height="720" fill="url(#glow)"/><path d="M480 560H800L950 720H330Z" fill="url(#spill)"/>
+<path d="M452 560V248A188.0 188.0 0 0 1 828 248V560Z" fill="#0b1716"/>
+<path d="M480 560V248A160.0 160.0 0 0 1 800 248V560Z" fill="url(#door)"/>
+<path d="M584 262V442L738 352Z" fill="#12302c" stroke="#12302c" stroke-width="36" stroke-linejoin="round"/></svg>

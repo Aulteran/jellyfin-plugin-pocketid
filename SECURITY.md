@@ -14,8 +14,7 @@ This is a small project that people work on in their free time, so an answer can
 
 ## Which versions get fixes
 
-The newest released version, and no older one. So update before you report, if you can. As long as nothing is released, that
-is the newest state of the branch `main`.
+The newest released version, and no older one. So update before you report, if you can.
 
 Test with a supported Jellyfin and Pocket ID, too: old versions of these can have problems of their own. The
 [changelog](CHANGELOG.md) says which versions the plugin was tested with.

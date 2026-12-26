@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check a built package before a release, and write the files that go with it. It publishes nothing.
 
-    python3 scripts/release.py check artifacts/pocketid_1.0.0.0.zip
-    python3 scripts/release.py repository artifacts/pocketid_1.0.0.0.zip --url ADDRESS_OF_THE_ZIP --output repository.json
-    python3 scripts/release.py notes artifacts/pocketid_1.0.0.0.zip --output notes.md
+    python3 scripts/release.py check artifacts/pocketid_12.0.1.0.zip
+    python3 scripts/release.py repository artifacts/pocketid_12.0.1.0.zip --url ADDRESS_OF_THE_ZIP --image ADDRESS_OF_LOGO_PNG --output repository.json
+    python3 scripts/release.py notes artifacts/pocketid_12.0.1.0.zip --output notes.md
 
 See docs/RELEASING.md.
 """
@@ -42,7 +42,7 @@ def read_package(archive):
 
 
 def check(archive):
-    """Refuse a package that must not be released. Return its version as people read it, such as 1.0.0."""
+    """Refuse a package that must not be released. Return its version as people read it, such as 12.0.1."""
     read_package(archive)
     version, date, _ = package.read_changelog()
     if date is None:
@@ -50,7 +50,7 @@ def check(archive):
     return version
 
 
-def repository(archive, url, previous=None):
+def repository(archive, url, image, previous=None):
     """Make the file that Jellyfin's page "Repositories" reads. Older versions are kept from the previous file.
 
     Jellyfin 12.0 reads it as PackageInfo and VersionInfo, compares the MD5 of the zip and wants the address to end in .zip.
@@ -60,6 +60,12 @@ def repository(archive, url, previous=None):
         raise PackageError("The address of the zip must begin with https://.")
     if not address.path.endswith(".zip"):
         raise PackageError("The address of the zip must end in .zip, or Jellyfin does not install it.")
+    picture = urllib.parse.urlsplit(image)
+    if picture.scheme != "https" and picture.hostname != "localhost":
+        raise PackageError("The address of the picture must begin with https://.")
+    # Jellyfin names the file that it downloads after the end of the address.
+    if not picture.path.endswith("/logo.png"):
+        raise PackageError("The address of the picture must end in /logo.png.")
     meta = read_package(archive)
     date = package.read_changelog()[1] or datetime.date.today()
     newest = {
@@ -81,7 +87,7 @@ def repository(archive, url, previous=None):
             raise PackageError(f"The previous repository file already has {meta['version']} or a later version.")
     about = {key: meta[key] for key in ("guid", "name", "overview", "description", "owner", "category")}
     # Jellyfin expects the newest version first.
-    return [{**about, "versions": [newest, *older]}]
+    return [{**about, "imageUrl": image, "versions": [newest, *older]}]
 
 
 def notes(archive):
@@ -104,6 +110,7 @@ def main():
     parser.add_argument("command", choices=["check", "repository", "notes"])
     parser.add_argument("package", help="the zip that scripts/package.py wrote")
     parser.add_argument("--url", help="the address that the zip will have")
+    parser.add_argument("--image", help="the address that the picture, logo.png, will have")
     parser.add_argument("--previous", help="the repository file of the last release, whose versions are kept")
     parser.add_argument("--output", help="the file to write (default: show it)")
     options = parser.parse_args()
@@ -112,11 +119,11 @@ def main():
             text = check(options.package) + "\n"
         elif options.command == "notes":
             text = notes(options.package)
-        elif not options.url:
-            raise PackageError("repository needs --url.")
+        elif not options.url or not options.image:
+            raise PackageError("repository needs --url and --image.")
         else:
             previous = json.loads(Path(options.previous).read_text(encoding="utf-8")) if options.previous else None
-            text = json.dumps(repository(options.package, options.url, previous), indent=2) + "\n"
+            text = json.dumps(repository(options.package, options.url, options.image, previous), indent=2) + "\n"
     except (PackageError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         sys.exit(f"error: {error}")
     if options.output:

@@ -1,12 +1,13 @@
 {
   "guid": "e871e985-0403-4c04-95bf-aeb8f911d5ff",
   "name": "Pocket ID for Jellyfin (unofficial)",
-  "overview": "Manage Jellyfin users from Pocket ID",
-  "description": "Unofficial plugin that makes Pocket ID the place where Jellyfin users are managed. Not affiliated with the Jellyfin or Pocket ID projects.",
+  "overview": "Sign in with passkeys through Pocket ID, and manage who can watch from one group.",
+  "description": "Unofficial plugin: people sign in with a passkey through Pocket ID, and one Pocket ID group decides who has a Jellyfin account. Not affiliated with or endorsed by the Jellyfin or Pocket ID projects.",
   "owner": "Aulteran",
   "category": "Authentication",
-  "version": "1.0.0.0",
+  "version": "12.0.1.0",
   "targetAbi": "12.0.0.0",
+  "imagePath": "logo.png",
   "assemblies": [
     "Jellyfin.Plugin.PocketId.dll",
     "Duende.IdentityModel.dll",

@@ -1,5 +1,14 @@
 # Testing
 
+## What has been tested
+
+- Jellyfin 12.0 and 12.4 with Pocket ID 3.4.0, by the automated tests below, on macOS with Apple silicon.
+- It also runs on Jellyfin 12.4 on Windows: sign-in and playback in desktop Firefox and in Chrome on Android worked.
+- The sign-in in the official Android app and iPhone app: users have confirmed it on real phones.
+- **Not tested:** an iPad, iCloud Private Relay and real TVs.
+
+## Run the tests
+
 Set up the [lab](LAB.md) first. This runs everything from a clean start and stops the servers:
 
 ```sh

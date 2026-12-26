@@ -13,7 +13,7 @@ The plugin's own source code is under the MIT licence, see [LICENSE](LICENSE).
 You can get the complete source code of everything in the package, free of charge:
 
 - **The plugin**, with the scripts that build the package: <https://github.com/Aulteran/jellyfin-plugin-pocketid>.
-  Each released version has a tag with its number, such as `v1.0.0`. `Jellyfin.Plugin.PocketId.dll` also names the
+  Each released version has a tag with its number, such as `v12.0.1`. `Jellyfin.Plugin.PocketId.dll` also names the
   exact commit in its product version, after the plus sign.
 - **The libraries**: the addresses below lead to the exact source each was built from.
 - **Jellyfin's packages** 12.0.0, which the plugin is compiled against and which are not in the package:

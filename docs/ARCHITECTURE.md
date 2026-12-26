@@ -4,8 +4,7 @@ This is an unofficial plugin. It is not part of the Jellyfin or Pocket ID projec
 
 **State now:** in the lab, people can sign in with Pocket ID, accounts can be linked, Pocket ID can
 create, disable and enable accounts over SCIM and sign people out, and passwords can be refused. There is an
-admin page and a login button. It is not released yet. This page records what is built and what the later
-parts must respect.
+admin page and a login button. This page records what is built and what changes to the code must respect.
 
 ## Repository
 
@@ -635,6 +634,12 @@ their consent, a person goes on in the same Pocket ID session.
 **Many at once.** When about eight people or more lose access in one change, Pocket ID 3.4.0 does not send all their tokens
 ([measured](ASSUMPTIONS.md#g-back-channel-logout-to-localhost)). The others' sessions end at the next sync, so SCIM is the safety net, and a sign-out
 without it is not certain.
+
+**A session that comes back.** When a request names another device or app version than before, or the last activity
+is more than 3 minutes old, Jellyfin writes the session down during that request and then puts it back in its memory,
+also if it was ended in between. Its token then still works until Jellyfin restarts. So 1 and 5 seconds after ending
+sessions, for whatever reason, the plugin looks again and ends those of them that are back. It never ends one that
+began later, and the answer to Pocket ID does not wait for this.
 
 **Not reached:** Pocket ID tells only clients that a person has signed in to. Someone who came by SCIM and only ever
 used a password gets no token. Their sessions end at the next sync.

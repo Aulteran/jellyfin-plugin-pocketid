@@ -3,8 +3,8 @@
 This guide connects one Jellyfin server to one Pocket ID. It takes about half an hour. Do the steps in this
 order.
 
-> This plugin is unofficial, and there is no public release yet. Try it on a test server first, and
-> [back up](RECOVERY.md#back-up) Jellyfin before you begin.
+> This plugin is unofficial. [Back up](RECOVERY.md#back-up) Jellyfin before you begin, and try it on a test server first
+> if you can.
 
 **The idea.** In Pocket ID you have a group, for example "Family". Whoever is in it gets a Jellyfin account and
 signs in with Pocket ID. Whoever leaves it is signed out, and their Jellyfin account is disabled. The plugin
@@ -128,8 +128,8 @@ Use each token for **one** Pocket ID client only. Two clients with the same toke
 3. Open Jellyfin in a private browser window, click **Sign in with Pocket ID**, and sign in as somebody from the
    group. The first time, Pocket ID asks whether Jellyfin may use the account.
 4. Take that person out of the group in Pocket ID and click **Sync now** on the client's **SCIM** tab. In
-   Jellyfin they are signed out, which an open page shows at the next click, and their account is disabled. Put
-   them back and sync again: the same account is enabled again.
+   Jellyfin they are signed out and their account is disabled. A page that is still open may just stop loading, and
+   shows the login page after it is reloaded. Put them back and sync again: the same account is enabled again.
 
 A new account can see all libraries. Change that on the user's page in Jellyfin. The plugin keeps your changes.
 
@@ -165,15 +165,28 @@ setting whatever the page shows.
 | add somebody to the group | They get an account at the next sync, or when they sign in if that is earlier |
 | take somebody out of the group, disable or delete them | They are signed out, usually within seconds. The account is disabled at the next sync |
 | put them back | The same account is enabled again |
-| rename somebody | The Jellyfin username stays |
+| rename somebody | The Jellyfin username stays, and so does the link |
 | change somebody's picture | It appears after their next sign-in with Pocket ID |
 
 The next sync is five minutes after your last change in Pocket ID, or at once if you click **Sync now**.
 
+| When | Jellyfin |
+|---|---|
+| a new person's username is taken by an account that is not linked | creates nothing and takes over nothing. They wait on the plugin's page until you decide |
+| you remove somebody's link on the plugin's page | signs them out everywhere, on TVs too. The account stays |
+| you delete the Jellyfin account of a linked person who is still in the group | makes a new one at the next sync or sign-in |
+
+Each person is linked by their permanent Pocket ID user ID, never by name or email. So a rename does not break the
+link, and a matching username does not give anybody somebody else's account. An account keeps what is in it, such as what
+was watched, also while it is disabled. Administrator rights are managed only in Jellyfin.
+
+**What the plugin does not do:** SAML, other sign-in services, more than one group, library or administrator rights
+from groups, or changes to Jellyfin's own apps.
+
 Pocket ID has a picture for everybody: people who have not chosen one get their initials. A picture that somebody
 sets in Jellyfin stays, and one that they delete there stays away until they change it in Pocket ID.
 
-Four limits you should know:
+Five limits you should know:
 
 - **Many people at once.** If about eight people or more lose access in one change, Pocket ID 3.4.0 does not
   tell Jellyfin about all of them at once. The others are signed out at the next sync. Click **Sync now** after
@@ -183,6 +196,7 @@ Four limits you should know:
 - **Jellyfin administrators.** A linked administrator who loses access is signed out but not disabled, so that
   you cannot lock yourself out. The plugin's page shows a warning. Until you act, they can still use a password
   if it is allowed.
+- **A film that is already playing.** One that is open in direct play does not stop when somebody loses access.
 - **API keys.** The keys under Dashboard, **API Keys**, belong to the server and not to a person, and each can do everything
   that an administrator can. Whoever made or saw one can go on using it after they have lost access or are no longer an
   administrator, until somebody deletes the key. When an administrator leaves, delete the keys they may know, and make

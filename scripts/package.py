@@ -19,6 +19,8 @@ NAME = "Jellyfin.Plugin.PocketId"
 CHANGELOG = REPO / "CHANGELOG.md"
 NOTICES = REPO / "THIRD-PARTY-NOTICES.md"
 LICENSES = REPO / "licenses"
+# Jellyfin shows it for the installed plugin, under the name that meta.json gives as imagePath.
+LOGO = REPO / "docs" / "assets" / "logo.png"
 NOT_RELEASED = "not released yet"
 
 # A fixed date makes two builds of the same source give the same zip.
@@ -41,7 +43,7 @@ def read_changelog(text=None):
     match = re.fullmatch(rf"(\d+\.\d+\.\d+) - (\d{{4}}-\d{{2}}-\d{{2}}|{NOT_RELEASED})", heading.strip())
     if not match or not body.strip():
         raise PackageError(
-            f'CHANGELOG.md must begin with an entry such as "## 1.0.0 - 2026-01-31" or "## 1.0.0 - {NOT_RELEASED}".')
+            f'CHANGELOG.md must begin with an entry such as "## 12.0.1 - 2026-01-31" or "## 12.0.1 - {NOT_RELEASED}".')
     try:
         date = None if match[2] == NOT_RELEASED else datetime.date.fromisoformat(match[2])
     except ValueError:
@@ -117,6 +119,11 @@ def build_package(published, output):
     contents["meta.json"] = packed_meta()
     for file in (REPO / "LICENSE", NOTICES, *sorted(LICENSES.iterdir())):
         contents[file.relative_to(REPO).as_posix()] = file.read_bytes()
+    if LOGO.is_file():
+        contents["logo.png"] = LOGO.read_bytes()
+    picture = read_meta()["imagePath"]
+    if picture not in contents:
+        raise PackageError(f"meta.json names the picture {picture}, which is not in the package.")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, content in contents.items():
             entry = zipfile.ZipInfo(name, ZIP_DATE)

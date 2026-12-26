@@ -320,7 +320,7 @@ class HttpFailure(LabError):
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def http(method, url, body=None, headers=None):
+def http(method, url, body=None, headers=None, raw=False):
     host = urllib.parse.urlsplit(url).hostname
     if host != "localhost":
         raise LabError(f"The lab only talks to localhost, not {host}.")
@@ -333,6 +333,8 @@ def http(method, url, body=None, headers=None):
             content = response.read()
     except urllib.error.HTTPError as error:
         raise HttpFailure(method, url, error.code, error.read().decode(errors="replace")) from None
+    if raw:
+        return content
     try:
         return json.loads(content) if content else None
     except ValueError:
@@ -974,12 +976,14 @@ def older_package(lab, archive):
 def offer(lab, files, archive, older=None):
     """Put a package into the catalogue, as at a release. Jellyfin reads the file that scripts/release.py makes."""
     base = f"http://localhost:{lab.catalogue_port}/releases"
+    picture = f"http://localhost:{lab.catalogue_port}/docs/assets/logo.png"
+    files[urllib.parse.urlsplit(picture).path] = package.LOGO.read_bytes()
     if older is None:
         url = f"{base}/download/current/{archive.name}"
-        content = release.repository(archive, url)
+        content = release.repository(archive, url, picture)
     else:
         url = f"{base}/download/older/{older.name}"
-        [entry] = release.repository(archive, f"{base}/download/current/{archive.name}")
+        [entry] = release.repository(archive, f"{base}/download/current/{archive.name}", picture)
         old = {**entry["versions"][0], "version": package_meta(older)["version"], "sourceUrl": url, "checksum": package.md5(older)}
         content = [{**entry, "versions": [old]}]
     files[urllib.parse.urlsplit(url).path] = (older or archive).read_bytes()
@@ -1001,6 +1005,22 @@ def install_from_catalogue(lab):
         "assemblyGuid": guid, "version": offered["versions"][0]["version"], "repositoryUrl": offered["versions"][0]["repositoryUrl"]})
     jellyfin_api(lab, "POST", f"/Packages/Installed/{urllib.parse.quote(offered['name'])}?{query}", token=token)
     return offered["versions"][0]["version"]
+
+
+def expect_picture(lab, version):
+    """The catalogue names a picture, and Jellyfin has one for the installed plugin."""
+    token, guid = admin_token(lab), package.read_meta()["guid"].replace("-", "")
+    [offered] = [p for p in jellyfin_api(lab, "GET", "/Packages", token=token) if p["guid"].replace("-", "") == guid]
+    if offered.get("imageUrl") != f"http://localhost:{lab.catalogue_port}/docs/assets/logo.png":
+        raise LabError(f"The catalogue has not the picture's address: {offered.get('imageUrl')}")
+    [installed] = [p for p in jellyfin_api(lab, "GET", "/Plugins", token=token)
+                   if p["Id"].replace("-", "") == guid and p["Version"] == version]
+    if not installed["HasImage"]:
+        raise LabError("Jellyfin says that the plugin has no picture.")
+    # Without a token: Jellyfin's pages load the picture as any image.
+    if http("GET", f"{lab.jellyfin_url}/Plugins/{installed['Id']}/{version}/Image", raw=True) != package.LOGO.read_bytes():
+        raise LabError("Jellyfin's picture of the plugin is not logo.png.")
+    say(f"The catalogue and the installed plugin {version} have the picture.")
 
 
 def plugin_folders(lab):
@@ -1064,6 +1084,7 @@ def install_test(lab, older=None):
             expect_folders(lab, current)
             timed("restarting Jellyfin", lambda: restart_jellyfin(lab))
             health(lab, current)
+            expect_picture(lab, current)
             set_up_plugin(lab)
             lab_tests(lab, "Installed")
 
@@ -1092,6 +1113,7 @@ def install_test(lab, older=None):
             timed("restarting Jellyfin", lambda: restart_jellyfin(lab))
             health(lab, current)
             expect_folders(lab, current)
+            expect_picture(lab, current)
             lab_tests(lab, "AfterUpdate")
             check_log(lab, since)
         say(f"INSTALLED {current} from the catalogue, and UPDATED {before} to {current}, on Jellyfin {lab.version}.")

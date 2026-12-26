@@ -2,7 +2,7 @@
 
 What changed in each version, for people who run the plugin. The newest version comes first.
 
-## 1.0.0 - not released yet
+## 12.0.1 - 2026-12-26
 
 The first version. It makes Pocket ID the place where you manage who can use Jellyfin.
 
@@ -38,7 +38,8 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
 
 **Known limits**
 
-- The automated lab runs on macOS with Apple silicon. An earlier build was piloted on Windows with Jellyfin 12.4; desktop Firefox and Android Chrome sign-in and playback passed alongside other plugins. The newer settings page was checked in Chromium in the lab. Safari and real TVs remain untested.
+- Tested with Jellyfin 12.0 and 12.4 and Pocket ID 3.4.0. The automated tests run on macOS with Apple silicon. An iPad,
+  iCloud Private Relay and real TVs are not tested.
 - If about eight people or more lose access in one change, Pocket ID 3.4.0 does not tell Jellyfin about all of them at
   once. The others are signed out at the next sync, or when you click **Sync now** in Pocket ID.
 - Somebody who has just lost access can still use their Jellyfin password, if it is allowed, until the next sync. That is

@@ -56,6 +56,7 @@ jobs:
           fi
           python3 scripts/release.py repository artifacts/pocketid_*.zip \
             --url "$GITHUB_SERVER_URL/$GH_REPO/releases/download/v$VERSION/pocketid_$VERSION.0.zip" \
+            --image "https://raw.githubusercontent.com/$GH_REPO/v$VERSION/docs/assets/logo.png" \
             ${published:+--previous previous/repository.json} --output artifacts/repository.json
           python3 scripts/release.py notes artifacts/pocketid_*.zip --output artifacts/notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

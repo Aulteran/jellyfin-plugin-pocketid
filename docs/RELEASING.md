@@ -2,8 +2,6 @@
 
 For the maintainer. Nothing here happens by itself: a person starts it, and a person publishes.
 
-There is no release yet, so no address below leads anywhere today.
-
 ## What a release consists of
 
 | File | For |
@@ -27,7 +25,10 @@ them by itself, for everybody who has this address in their Jellyfin. It uses th
 
 1. **Version.** Change `version` in `src/Jellyfin.Plugin.PocketId/meta.json`, and nowhere else. It has four numbers, and the
    last is 0. The guides name a folder with the version: the script tests say which.
-2. **Changelog.** Write what changed at the top of `CHANGELOG.md`, under `## 1.0.0 - not released yet`.
+
+   The first two numbers are the oldest Jellyfin line the plugin is made for, and the third counts the plugin's own
+   releases: 12.0.1, then 12.0.2. A 12.0 version also works on 12.4, so a new Jellyfin alone needs no new number.
+2. **Changelog.** Write what changed at the top of `CHANGELOG.md`, under a heading such as `## 12.0.1 - not released yet`.
 3. **Known vulnerabilities** in the libraries: this must report none.
 
    ```sh
@@ -52,13 +53,13 @@ them by itself, for everybody who has this address in their Jellyfin. It uses th
 4. **Test the zip of the draft**, because it was built on another computer than yours. Download it into an empty folder, then:
 
    ```sh
-   python3 scripts/lab.py --package /path/to/pocketid_1.0.0.0.zip --jellyfin 12.0 rounds
-   python3 scripts/lab.py --package /path/to/pocketid_1.0.0.0.zip --jellyfin 12.4 rounds
+   python3 scripts/lab.py --package /path/to/pocketid_12.0.1.0.zip --jellyfin 12.0 rounds
+   python3 scripts/lab.py --package /path/to/pocketid_12.0.1.0.zip --jellyfin 12.4 rounds
    ```
 
 ## Publish
 
-Only after the steps above: click **Publish release**. GitHub then makes the tag, `v1.0.0`, at the commit that was built. The tag
+Only after the steps above: click **Publish release**. GitHub then makes the tag, `v12.0.1`, at the commit that was built. The tag
 is also what leads people to the source code, which the GPL asks for. So never delete the tag of a published version.
 
 Afterwards add the repository address in a test server and install the plugin from the catalogue once.
@@ -73,9 +74,10 @@ a higher number. Jellyfin never goes back to a lower one by itself.
 The workflow does this. To see the result, or to do it without the workflow:
 
 ```sh
-python3 scripts/release.py check artifacts/pocketid_1.0.0.0.zip
-python3 scripts/release.py repository artifacts/pocketid_1.0.0.0.zip \
-  --url https://github.com/Aulteran/jellyfin-plugin-pocketid/releases/download/v1.0.0/pocketid_1.0.0.0.zip \
+python3 scripts/release.py check artifacts/pocketid_12.0.1.0.zip
+python3 scripts/release.py repository artifacts/pocketid_12.0.1.0.zip \
+  --url https://github.com/Aulteran/jellyfin-plugin-pocketid/releases/download/v12.0.1/pocketid_12.0.1.0.zip \
+  --image https://raw.githubusercontent.com/Aulteran/jellyfin-plugin-pocketid/v12.0.1/docs/assets/logo.png \
   --previous last/repository.json --output repository.json
 ```
 
@@ -85,7 +87,12 @@ needs a newer Jellyfin (`targetAbi`), people with an older one still get the las
 The format comes from Jellyfin 12.0 (`InstallationManager`, `PackageInfo` and `VersionInfo`), and is the same in 12.4: a list of
 plugins, each with `guid`, `name`, `overview`, `description`, `owner`, `category` and `versions`, newest first. A version
 has `version`, `changelog`, `targetAbi`, `sourceUrl`, `checksum` and `timestamp`. The checksum is the **MD5** of the zip, and the address
-must end in `.zip`. There is no picture (`imageUrl`).
+must end in `.zip`.
+
+**The picture** is `docs/assets/logo.png`. Beside `guid` and `name`, `imageUrl` gives its address for the catalogue: the file in
+the repository at the tag of the release, which never changes and becomes public when the release is published. It is not
+among the release's files. The zip has the same picture as `logo.png`, and `imagePath` in `meta.json` names it for the installed
+plugin. So Jellyfin does not need the address to install the plugin.
 
 ## The automated builds
 
