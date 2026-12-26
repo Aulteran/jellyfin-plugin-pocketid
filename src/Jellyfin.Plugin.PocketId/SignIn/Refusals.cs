@@ -14,6 +14,10 @@ public sealed record Refusal(int Status, string Code, string Title, string Messa
     public static readonly Refusal Expired = new(
         400, "expired", "Please start again", "This sign-in has expired, was already used, or began in another browser.");
 
+    /// <summary>A browser that signs in for an app: the app's request is old or was answered.</summary>
+    public static readonly Refusal AppExpired = new(
+        400, "expired", "Please start again", "This request has expired or was already answered. Go back to the Jellyfin app and try again.");
+
     /// <summary>The plugin has no settings yet.</summary>
     public static readonly Refusal NotSetUp = new(
         503, "not_set_up", "Not set up yet", "Sign-in with Pocket ID has not been set up on this server.");

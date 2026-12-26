@@ -12,6 +12,9 @@ public static class BrowserCookies
     /// <summary>Carries a request to link.</summary>
     public const string Link = "PocketIdLink";
 
+    /// <summary>Lets an app ask whether somebody has signed in for it in a browser.</summary>
+    public const string Wait = "PocketIdWait";
+
     /// <summary>The start of the names of those that hold a sign-in under way.</summary>
     private const string SignIn = "PocketId-";
 

@@ -36,7 +36,7 @@ public sealed class ControllerRulesTests
 
     [Fact]
     public void Only_these_actions_are_open_to_everyone() => Assert.Equal(
-        ["LogoutController.Logout", "SignInController.Callback", "SignInController.Complete", "SignInController.Start", "SignInController.Styles"],
+        ["LogoutController.Logout", "SignInController.Approve", "SignInController.Callback", "SignInController.Complete", "SignInController.Start", "SignInController.Styles", "SignInController.Wait"],
         Actions.Where(a => a.GetCustomAttributes().Any(x => x is IAllowAnonymous))
             .Where(a => a.DeclaringType!.GetCustomAttribute<ScimTokenAttribute>() is null)
             .Select(a => $"{a.DeclaringType!.Name}.{a.Name}").Order());

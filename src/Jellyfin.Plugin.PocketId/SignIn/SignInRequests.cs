@@ -18,7 +18,8 @@ public sealed record LinkIntent(Guid UserId, string TokenHash);
 /// <param name="Attempt">The OIDC request.</param>
 /// <param name="ReturnUrl">Where to go afterwards.</param>
 /// <param name="Link">Set when it is for linking and not for signing in.</param>
-public sealed record PendingSignIn(AuthorizationAttempt Attempt, string ReturnUrl, LinkIntent? Link);
+/// <param name="HandOver">Set when the browser signs in for an app: the ID of the app's request.</param>
+public sealed record PendingSignIn(AuthorizationAttempt Attempt, string ReturnUrl, LinkIntent? Link, string? HandOver = null);
 
 /// <summary>A sign-in that Pocket ID has confirmed and the browser has not completed yet.</summary>
 /// <param name="Identity">The person.</param>
@@ -37,7 +38,8 @@ public sealed record Ticket(PocketIdIdentity Identity, Guid UserId, string Brows
 
 /// <summary>
 /// The sign-ins that are under way. A restart forgets them, and people start again. Anybody can start one, so until Pocket
-/// ID has said who it is, only the browser keeps it: it costs the server no memory, and nobody can push out others.
+/// ID has said who it is, only the browser keeps it: it costs the server no memory, and nobody can push out others. The one
+/// exception is an app that waits for a browser, see <see cref="SignInRequests.HandOvers"/>.
 /// </summary>
 /// <param name="time">The clock.</param>
 public sealed class SignInRequests(TimeProvider time)
@@ -76,6 +78,12 @@ public sealed class SignInRequests(TimeProvider time)
 
     /// <summary>Gets the tickets that wait for a person to confirm a link.</summary>
     public PendingStore<Ticket> LinkTickets { get; } = new(time, LinkTicketLifetime, Capacity, PerOwner);
+
+    /// <summary>Gets the apps that wait for somebody to sign in in a browser.</summary>
+    public HandOvers HandOvers { get; } = new(time, Capacity, PerOwner);
+
+    /// <summary>Gets the tickets of the pages that ask whether an app may sign in.</summary>
+    public PendingStore<Confirmation> Confirmations { get; } = new(time, HandOver.Lifetime, Capacity, PerOwner);
 
     /// <summary>Keeps a ticket for a link.</summary>
     /// <param name="ticket">The ticket.</param>

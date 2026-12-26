@@ -12,6 +12,7 @@ using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -96,6 +97,8 @@ internal sealed class PluginHost : IAsyncDisposable
         builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TokenHandler>("Test", null);
         builder.Services.AddAuthorizationBuilder().AddPolicy(Policies.RequiresElevation, p => p.RequireRole("Administrator"));
         _app = builder.Build();
+        // As behind a proxy on this computer, so that a test can say where a browser is.
+        _app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor });
         _app.UseAuthentication();
         _app.UseAuthorization();
         _app.MapControllers();

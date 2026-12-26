@@ -50,8 +50,18 @@ public abstract class HttpsTest(ITestOutputHelper output) : SignInTest(output)
             Assert.Equal(HttpStatusCode.OK, (await linking.CompleteAsync(confirm, password: user.Password)).Status);
             Assert.Equal(user.Id, (await linking.SignInAsync()).UserId);
 
+            // An Android app that hands over to a browser has one cookie of its own.
+            using var app = new JellyfinBrowser(Lab, publicUrl: address);
+            app.BeAndroidApp();
+            var link = HandOverTests.Link((await app.OpenAsync(address + "/PocketId/start")).Body);
+            Assert.StartsWith(address + "/PocketId/start?handover=", link, StringComparison.Ordinal);
+            var (_, asked) = await browser.GoToAsync(link);
+            Assert.Equal("approved", Text((await browser.PostAsync("/PocketId/handover/approve", new { ticket = HandOverTests.Ticket(asked) })).Body["state"]));
+            var waited = (await app.PostAsync("/PocketId/handover/wait", new { })).Body;
+            Assert.Equal(HttpStatusCode.OK, (await app.CompleteTicketAsync(Text(waited["ticket"]))).Status);
+
             // A browser takes a __Host- cookie only with Secure, with the path "/" and without a domain. The test's does not check that.
-            var cookies = browser.SetCookies.Concat(linking.SetCookies).Select(c => c.Split("; ")).ToList();
+            var cookies = browser.SetCookies.Concat(linking.SetCookies).Concat(app.SetCookies).Select(c => c.Split("; ")).ToList();
             Assert.All(cookies, c =>
             {
                 var attributes = c.Skip(1).Select(a => a.ToLowerInvariant()).ToList();
@@ -66,6 +76,7 @@ public abstract class HttpsTest(ITestOutputHelper output) : SignInTest(output)
             Assert.Contains(set, c => c.Name.StartsWith("__Host-PocketId-", StringComparison.Ordinal) && c.Site == "lax");
             Assert.Contains(("__Host-PocketId", "strict"), set);
             Assert.Contains(("__Host-PocketIdLink", "strict"), set);
+            Assert.Contains(("__Host-PocketIdWait", "strict"), set);
             Evidence($"over HTTPS {(basePath.Length == 0 ? "without a base path" : "below " + basePath)}: signed in and linked with the password, not without one or with a wrong one, {cookies.Count} cookies are __Host- and Secure, other origins refused, returned to {body["returnUrl"]}");
         }
         finally

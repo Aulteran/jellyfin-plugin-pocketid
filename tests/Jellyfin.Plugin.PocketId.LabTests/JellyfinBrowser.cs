@@ -51,6 +51,37 @@ internal sealed partial class JellyfinBrowser : IDisposable
 
     public string DeviceId { get; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>Says that this is the WebView of the Android app, which has no passkeys.</summary>
+    public void BeAndroidApp() => _http.DefaultRequestHeaders.TryAddWithoutValidation(
+        "User-Agent",
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36");
+
+    /// <summary>Opens a page of the plugin and follows nothing.</summary>
+    public async Task<(HttpStatusCode Status, string Body)> OpenAsync(string address)
+    {
+        using var response = await _http.GetAsync(new Uri(address));
+        RememberCookies(response);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>Sends JSON, as the scripts of the plugin's pages do.</summary>
+    public async Task<(HttpStatusCode Status, JsonNode Body)> PostAsync(string path, object body, string? origin = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _publicUrl + path) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Origin", origin ?? Origin);
+        using var response = await _http.SendAsync(request);
+        RememberCookies(response);
+        var content = await response.Content.ReadAsStringAsync();
+        var answer = response.Content.Headers.ContentType?.MediaType == "application/json" ? JsonNode.Parse(content)! : JsonValue.Create(content);
+        if (answer is JsonObject values)
+        {
+            Remember(values["ticket"]?.GetValue<string>());
+            Remember(values["accessToken"]?.GetValue<string>());
+        }
+
+        return (response.StatusCode, answer);
+    }
+
     private string Origin => new Uri(_publicUrl).GetLeftPart(UriPartial.Authority);
 
     // Some tests sign in many people at once. Without this, one line could overwrite another.
@@ -81,7 +112,13 @@ internal sealed partial class JellyfinBrowser : IDisposable
     /// <summary>Goes to Pocket ID and back, and returns the page the plugin answers with.</summary>
     public async Task<(HttpStatusCode Status, string Body)> GoAsync(string query = "")
     {
-        using var start = await _http.GetAsync(new Uri($"{_publicUrl}/PocketId/start{query}"));
+        return await GoToAsync($"{_publicUrl}/PocketId/start{query}");
+    }
+
+    /// <summary>The same from a whole address, such as the link that an app shows.</summary>
+    public async Task<(HttpStatusCode Status, string Body)> GoToAsync(string address)
+    {
+        using var start = await _http.GetAsync(new Uri(address));
         Assert.True(start.StatusCode == HttpStatusCode.Redirect, await start.Content.ReadAsStringAsync());
         RememberCookies(start);
         var authorize = start.Headers.Location!;
@@ -103,7 +140,12 @@ internal sealed partial class JellyfinBrowser : IDisposable
     /// <summary>Sends the ticket on a page, as its script does, for a link with the Jellyfin password that was typed in.</summary>
     public async Task<(HttpStatusCode Status, JsonNode Body)> CompleteAsync(string page, string? origin = null, string? password = null)
     {
-        var ticket = TicketPattern().Match(page).Groups[1].Value;
+        return await CompleteTicketAsync(TicketPattern().Match(page).Groups[1].Value, origin, password);
+    }
+
+    /// <summary>The same with a ticket that did not come on a page.</summary>
+    public async Task<(HttpStatusCode Status, JsonNode Body)> CompleteTicketAsync(string ticket, string? origin = null, string? password = null)
+    {
         Remember(ticket);
         Remember(password);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{_publicUrl}/PocketId/complete")

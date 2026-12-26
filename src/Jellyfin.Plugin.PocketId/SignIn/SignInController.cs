@@ -22,7 +22,7 @@ namespace Jellyfin.Plugin.PocketId.SignIn;
 /// <param name="logger">The logger.</param>
 [Route("PocketId")]
 [SecureResponse]
-public sealed class SignInController(
+public sealed partial class SignInController(
     StateStore store,
     SignInRequests requests,
     PocketIdClient pocketId,
@@ -31,6 +31,9 @@ public sealed class SignInController(
     SignInLogLimit log,
     ILogger<SignInController> logger) : ControllerBase
 {
+    // A refusal in a browser that signs in for an app offers no way to sign in the browser itself.
+    private bool _forApp;
+
     /// <summary>Returns the optional login styles only while the global password restriction is active.</summary>
     /// <returns>A stylesheet, or an empty stylesheet when the restriction is inactive.</returns>
     [HttpGet("login.css")]
@@ -42,29 +45,53 @@ public sealed class SignInController(
             : string.Empty,
         "text/css");
 
-    /// <summary>Sends the browser to Pocket ID.</summary>
+    /// <summary>Sends the browser to Pocket ID. An Android WebView first gets a page that leads to the phone's browser.</summary>
     /// <param name="returnUrl">Where to go afterwards, below the public URL. Only the web client is possible.</param>
     /// <param name="link">Whether to link the account that asked for it just before, instead of signing in.</param>
-    /// <returns>A redirect, or a page that says what is wrong.</returns>
+    /// <param name="direct">Whether to sign in here, even in an Android WebView.</param>
+    /// <param name="handOver">The ID of an app's request, in the link that the app shows.</param>
+    /// <returns>A redirect, the page for an app, or a page that says what is wrong.</returns>
     [HttpGet("start")]
     [AllowAnonymous]
-    public Task<IActionResult> Start([FromQuery] string? returnUrl, [FromQuery] bool link) => PageAsync(async settings =>
+    public Task<IActionResult> Start(
+        [FromQuery] string? returnUrl, [FromQuery] bool link, [FromQuery] bool direct, [FromQuery(Name = "handover")] string? handOver)
     {
-        LinkIntent? intent = null;
-        if (link)
+        if (handOver is not null)
         {
-            intent = requests.Intents.Take(BrowserCookies.Get(Request, settings, BrowserCookies.Link));
-            BrowserCookies.Delete(Response, settings, BrowserCookies.Link);
-            if (intent is null)
-            {
-                return Pages.Refused(Response, Refusal.Expired, settings);
-            }
+            // As in the callback: the ID is in the address, and Jellyfin's log must not get it.
+            Request.QueryString = QueryString.Empty;
+            _forApp = true;
         }
 
-        var (address, attempt) = await pocketId.StartAsync(settings).ConfigureAwait(false);
-        requests.Keep(HttpContext, settings, new PendingSignIn(attempt, ReturnUrl.Create(settings, returnUrl), intent));
-        return Redirect(address);
-    });
+        return PageAsync(async settings =>
+        {
+            LinkIntent? intent = null;
+            if (handOver is not null)
+            {
+                if (requests.HandOvers.Find(handOver) is not { IsWaiting: true })
+                {
+                    return Pages.Refused(Response, Refusal.AppExpired, settings, actions: false);
+                }
+            }
+            else if (link)
+            {
+                intent = requests.Intents.Take(BrowserCookies.Get(Request, settings, BrowserCookies.Link));
+                BrowserCookies.Delete(Response, settings, BrowserCookies.Link);
+                if (intent is null)
+                {
+                    return Pages.Refused(Response, Refusal.Expired, settings);
+                }
+            }
+            else if (!direct && IsAndroidWebView())
+            {
+                return WaitForBrowser(settings, ReturnUrl.Create(settings, returnUrl));
+            }
+
+            var (address, attempt) = await pocketId.StartAsync(settings).ConfigureAwait(false);
+            requests.Keep(HttpContext, settings, new PendingSignIn(attempt, ReturnUrl.Create(settings, returnUrl), intent, handOver));
+            return Redirect(address);
+        });
+    }
 
     /// <summary>Receives the browser back from Pocket ID.</summary>
     /// <returns>A page that completes the sign-in, or one that says what is wrong.</returns>
@@ -84,6 +111,7 @@ public sealed class SignInController(
                 return Pages.Refused(Response, Refusal.Expired, settings);
             }
 
+            _forApp = pending.HandOver is not null;
             if (issuer is not null && issuer.TrimEnd('/') != settings.IssuerUrl)
             {
                 throw new PocketIdSignInException(SignInFailure.NotTrusted, "callback_wrong_issuer");
@@ -91,13 +119,18 @@ public sealed class SignInController(
 
             if (error is not null)
             {
-                return Pages.Refused(Response, Refusal.Declined, settings);
+                return Pages.Refused(Response, Refusal.Declined, settings, !_forApp);
             }
 
             var identity = await pocketId.FinishAsync(settings, pending.Attempt, query, HttpContext.RequestAborted).ConfigureAwait(false);
             if (!requests.TryUse(pending, identity.Person))
             {
-                return Pages.Refused(Response, Refusal.Expired, settings);
+                return Pages.Refused(Response, Refusal.Expired, settings, !_forApp);
+            }
+
+            if (pending.HandOver is { } handOver)
+            {
+                return await ConfirmHandOverAsync(settings, identity, handOver).ConfigureAwait(false);
             }
 
             return pending.Link is { } link
@@ -250,7 +283,7 @@ public sealed class SignInController(
         }
         catch (Exception exception)
         {
-            return Pages.Refused(Response, Explain(exception), settings);
+            return Pages.Refused(Response, Explain(exception), settings, !_forApp);
         }
     }
 

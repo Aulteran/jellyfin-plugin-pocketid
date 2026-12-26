@@ -16,6 +16,8 @@ public static class Pages
         form{margin:1.5rem 0;text-align:left}label{display:block;margin:1rem 0 .3rem}form button{display:block;width:100%;margin:1rem 0 0}button:disabled{opacity:.6}
         input{box-sizing:border-box;width:100%;padding:.7rem;border:1px solid #777;border-radius:.3rem;background:#222;color:#fff;font:inherit}
         input[readonly]{border-color:#333;color:#bbb}#problem{margin:.5rem 0 0;color:#ff9b91}
+        [hidden]{display:none!important}button.plain{background:#333;color:#fff}.number{margin:.5rem 0;font-size:3.5rem;font-weight:700;line-height:1.2;color:#fff}
+        form.approve{text-align:center}#app a{display:block;margin:1rem 0}a.quiet{display:block;margin:1rem 0 0;background:none;color:#00a4dc;font-size:.85rem;text-decoration:underline}
         """;
 
     /// <summary>
@@ -27,12 +29,19 @@ public static class Pages
         (() => {
           const main = document.querySelector('main'), data = main.dataset, form = main.querySelector('form');
           const password = document.getElementById('password'), problem = document.getElementById('problem');
+          const app = document.getElementById('app');
           const show = (title, text) => {
             main.querySelector('h1').textContent = title;
             main.querySelector('p').textContent = text;
             if (form) form.remove();
-            document.getElementById('next').hidden = false;
+            if (app) app.remove();
+            const next = document.getElementById('next');
+            if (next) next.hidden = false;
           };
+          const post = (path, body) => fetch(data.base + path, {
+            method: 'POST', credentials: 'same-origin', cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+          });
           const browser = () => {
             const names = [['Edg/', 'Edge Chromium'], ['OPR/', 'Opera'], ['Firefox/', 'Firefox'], ['Chrome/', 'Chrome'], ['Safari/', 'Safari']];
             return (names.find(n => navigator.userAgent.includes(n[0])) || [0, 'Web Browser'])[1];
@@ -69,11 +78,8 @@ public static class Pages
           };
           const complete = async () => {
             try {
-              const response = await fetch(data.base + '/PocketId/complete', {
-                method: 'POST', credentials: 'same-origin', cache: 'no-store',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ticket: data.ticket, deviceId: device(), deviceName: browser(), password: form ? password.value : undefined })
-              });
+              const response = await post('/PocketId/complete',
+                { ticket: data.ticket, deviceId: device(), deviceName: browser(), password: form ? password.value : undefined });
               const answer = await response.json();
               if (form && ['wrong_password', 'password_needed'].includes(answer.error)) return tryAgain(answer.message);
               if (!response.ok) return show(answer.title, answer.message);
@@ -83,8 +89,63 @@ public static class Pages
               show('Something went wrong', 'Your browser could not finish this. Please start again.');
             }
           };
+          // In an app: asks until somebody has answered in the browser. A WebView that has passkeys signs in itself.
+          const wait = () => {
+            if (window.PublicKeyCredential) return location.replace(data.direct);
+            app.hidden = false;
+            // A little longer than the server keeps the request, for when it cannot be reached.
+            const until = Date.now() + 330000;
+            let timer, asking = false, over = false;
+            const stop = () => { over = true; clearInterval(timer); };
+            const ask = async () => {
+              if (over || asking) return;
+              asking = true;
+              try {
+                const answer = await (await post('/PocketId/handover/wait', {})).json();
+                if (answer.state === 'approved') {
+                  stop();
+                  app.remove();
+                  data.ticket = answer.ticket;
+                  await complete();
+                } else if (answer.state !== 'waiting') {
+                  stop();
+                  show(answer.title, answer.message);
+                }
+              } catch {
+                if (Date.now() > until) {
+                  stop();
+                  show('Please start again', 'This request has expired.');
+                }
+              }
+              asking = false;
+            };
+            timer = setInterval(ask, 2000);
+            document.addEventListener('visibilitychange', ask);
+            addEventListener('focus', ask);
+            addEventListener('pageshow', ask);
+            ask();
+          };
+          // In the browser: the answer to whether the app may sign in.
+          const decide = async button => {
+            form.querySelectorAll('button').forEach(b => { b.disabled = true; });
+            try {
+              const response = await post('/PocketId/handover/approve',
+                { ticket: data.ticket, number: Number(button.dataset.number) || null, cancel: 'cancel' in button.dataset });
+              const answer = await response.json();
+              show(answer.title, answer.message);
+              // Browsers close only some pages this way, so the page also says what to do.
+              if (answer.state === 'approved') window.close();
+            } catch {
+              show('Something went wrong', 'Your browser could not finish this. Please start again in the Jellyfin app.');
+            }
+          };
+          if (data.direct) return wait();
           history.replaceState(null, '', data.base + '/PocketId/callback');
-          if (form) form.addEventListener('submit', event => {
+          if (form && form.className === 'approve') form.addEventListener('click', event => {
+            const button = event.target.closest('button');
+            if (button && !button.disabled) decide(button);
+          });
+          else if (form) form.addEventListener('submit', event => {
             event.preventDefault();
             const button = form.querySelector('button');
             if (button.disabled) return;
@@ -134,27 +195,101 @@ public static class Pages
             <p id="problem" role="alert"></p><button type="submit">Link accounts</button></form><a id="next" class="plain" href="{Encode(settings.PublicUrl)}/web/">Back to Jellyfin</a>
             """);
 
+    /// <summary>
+    /// Makes the page for an Android WebView: a link to the phone's browser, the number that the browser will show, a way
+    /// back to Jellyfin and a script that waits for the answer. The direct way is only for the script: in a WebView without
+    /// passkeys, Pocket ID leads nowhere and Back does not return from it.
+    /// </summary>
+    /// <param name="response">The response, for its headers.</param>
+    /// <param name="settings">The settings.</param>
+    /// <param name="id">The ID of the request, for the link.</param>
+    /// <param name="number">The number of the request.</param>
+    /// <param name="returnUrl">Where to go afterwards, below the public URL.</param>
+    /// <returns>The page.</returns>
+    public static ContentResult WaitForBrowser(
+        HttpResponse response, PocketIdSettings settings, string id, int number, string returnUrl)
+    {
+        var start = settings.PublicUrl + "/PocketId/start";
+        var back = "returnUrl=" + Uri.EscapeDataString(returnUrl[settings.PublicUrl.Length..]);
+        var direct = $"{start}?direct=true&{back}";
+        return Page(
+            response,
+            200,
+            settings,
+            null,
+            "Sign in with your passkey",
+            "This app cannot use passkeys, but your browser can. Sign in there, then come back to this app.",
+            $"""
+                <div id="app" hidden><a target="_blank" rel="noopener" href="{Encode(start)}?handover={Encode(id)}">Continue in your browser</a>
+                <p>Your browser will ask about this number:</p><p class="number">{number}</p><p role="status">Waiting for you to sign in...</p>
+                </div><a id="next" hidden href="{Encode(start)}?{Encode(back)}">Try again</a><a class="quiet" href="{Encode(settings.PublicUrl)}/web/">Back to Jellyfin</a>
+                """,
+            direct);
+    }
+
+    /// <summary>
+    /// Makes the page that asks whether the app may sign in. On the network of the app it shows the app's number. From
+    /// elsewhere the person has to choose it out of several.
+    /// </summary>
+    /// <param name="response">The response, for its headers.</param>
+    /// <param name="settings">The settings.</param>
+    /// <param name="ticket">The ticket.</param>
+    /// <param name="name">The Pocket ID username.</param>
+    /// <param name="numbers">The app's number alone, or with others to choose from.</param>
+    /// <returns>The page.</returns>
+    public static ContentResult ConfirmHandOver(
+        HttpResponse response, PocketIdSettings settings, string ticket, string name, IReadOnlyCollection<int> numbers)
+    {
+        const string Warning = "Go on only if you have just pressed “Sign in with Pocket ID” in the Jellyfin app on your own device";
+        const string Danger = "Whoever sent you a link to this page would get into your account.";
+        var choice = numbers.Count == 1
+            ? $"""
+                <p class="number">{numbers.First()}</p><p>{Encode(Warning)} and see the same number there. {Encode(Danger)}</p>
+                <button type="button">Sign in the app</button>
+                """
+            : $"<p>{Encode(Warning)}. {Encode(Danger)}</p><p>Choose the number that the app shows:</p>"
+                + string.Concat(numbers.Select(n => $"""<button type="button" data-number="{n}">{n}</button>"""));
+        return Page(
+            response,
+            200,
+            settings,
+            ticket,
+            "Sign in the app?",
+            $"You are signing in as “{name}”.",
+            $"""<form class="approve" method="post">{choice}<button type="button" class="plain" data-cancel>Cancel</button></form>""");
+    }
+
     /// <summary>Makes a page that explains a refusal.</summary>
     /// <param name="response">The response, for its headers.</param>
     /// <param name="refusal">The refusal.</param>
     /// <param name="settings">The settings, if there are any.</param>
+    /// <param name="actions">Whether to offer signing in again in this browser.</param>
     /// <returns>The page.</returns>
-    public static ContentResult Refused(HttpResponse response, Refusal refusal, PocketIdSettings? settings) => Page(
+    public static ContentResult Refused(
+        HttpResponse response, Refusal refusal, PocketIdSettings? settings, bool actions = true) => Page(
         response,
         refusal.Status,
         settings,
         null,
         refusal.Title,
         refusal.Message,
-        settings is null ? string.Empty : $"""
+        settings is null || !actions ? string.Empty : $"""
             <a href="{Encode(settings.PublicUrl)}/PocketId/start">Try again</a><a class="plain" href="{Encode(settings.PublicUrl)}/web/">Back to Jellyfin</a>
             """);
 
     private static ContentResult Page(
-        HttpResponse response, int status, PocketIdSettings? settings, string? ticket, string title, string text, string actions)
+        HttpResponse response,
+        int status,
+        PocketIdSettings? settings,
+        string? ticket,
+        string title,
+        string text,
+        string actions,
+        string? direct = null)
     {
         var nonce = Secrets.New();
-        var script = ticket is null ? string.Empty : $"""
+        var waits = direct is null ? string.Empty : $" data-direct=\"{Encode(direct)}\"";
+        var script = ticket is null && direct is null ? string.Empty : $"""
             <noscript><p>This page needs JavaScript.</p></noscript><script nonce="{nonce}">{Script}</script>
             """;
         response.Headers.ContentSecurityPolicy =
@@ -167,7 +302,7 @@ public static class Pages
             Content = $"""
                 <!doctype html>
                 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{Encode(title)}</title><style nonce="{nonce}">{Style}</style></head>
-                <body><main data-base="{Encode(settings?.PublicUrl)}" data-ticket="{Encode(ticket)}"><h1>{Encode(title)}</h1><p>{Encode(text)}</p>{actions}</main>{script}</body></html>
+                <body><main data-base="{Encode(settings?.PublicUrl)}" data-ticket="{Encode(ticket)}"{waits}><h1>{Encode(title)}</h1><p>{Encode(text)}</p>{actions}</main>{script}</body></html>
                 """,
         };
     }

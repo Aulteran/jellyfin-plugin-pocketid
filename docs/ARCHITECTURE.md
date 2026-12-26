@@ -25,7 +25,7 @@ parts must respect.
 | Part | Job | State |
 |---|---|---|
 | `State/` | Settings, links, waiting accounts and session records in one file | Built |
-| `SignIn/` | OpenID Connect code flow with PKCE, state and nonce; linking one's own account | Built |
+| `SignIn/` | OpenID Connect code flow with PKCE, state and nonce; linking one's own account; the [hand-over to the Android app](#handing-over-to-the-android-app) | Built |
 | `Accounts/` | The only code that creates, links, enables, disables or signs in to Jellyfin accounts | Built |
 | `Admin/` | The admin page, its endpoints, warnings, connection test and login button | Built |
 | `Scim/` | Takes in people and groups from Pocket ID | Built |
@@ -67,13 +67,15 @@ plain text, because Jellyfin has no protected storage for plugins.
 
 | Address | For | Does |
 |---|---|---|
-| `GET /PocketId/start` | Everyone | Sends the browser to Pocket ID. Optional `returnUrl`, such as `/web/#/home` |
+| `GET /PocketId/start` | Everyone | Sends the browser to Pocket ID. Optional `returnUrl`, such as `/web/#/home`. An Android WebView gets [another page](#handing-over-to-the-android-app) unless there is `direct=true` |
 | `GET /PocketId/callback` | Everyone | Checks the answer, prepares the account, shows a page with a ticket |
 | `POST /PocketId/complete` | Everyone | Exchanges the ticket for a Jellyfin session, or [confirms a link](#linking-ones-own-account) with the Jellyfin password |
 | `POST /PocketId/link` | Signed-in users | Begins linking the caller's account; open the returned address in the same browser |
+| `POST /PocketId/handover/approve` | Everyone | The answer of the person in the browser to an app that waits |
+| `POST /PocketId/handover/wait` | Everyone | Tells a waiting app whether there is an answer |
 
-1. **Start** makes state, nonce and PKCE verifier. Together with the time, the return address, a request to link and
-   a hash of the settings they go into a cookie that is encrypted and authenticated with a key that is only in memory. The server keeps
+1. **Start** makes state, nonce and PKCE verifier. Together with the time, the return address, a request to link, the
+   ID of an app that waits and a hash of the settings they go into a cookie that is encrypted and authenticated with a key that is only in memory. The server keeps
    nothing: anybody can start a sign-in, so this must not cost memory or push out somebody else's.
 2. **Callback** needs the cookie that belongs to the state, not older than 10 minutes and made with the same settings. `IdTokenValidator`
    checks signature, algorithm, type, issuer, audience and lifetime; `PocketIdClient` checks nonce,
@@ -101,7 +103,8 @@ Things that are easy to break:
   has its own, named after its state, so several tabs work. A browser keeps the latest three. The return address may have 1024
   characters, so that each stays below the 4 KB that browsers allow and all together below what proxies usually allow.
 - **Tickets and requests to link** are in memory (`PendingStore`), and only for people who have proved who they are.
-  Whoever has more than 20 loses their own oldest one.
+  Whoever has more than 20 loses their own oldest one. [Waiting apps](#handing-over-to-the-android-app) are the one thing that
+  somebody who has proved nothing can make the server keep.
 - **Requests that anybody can cause.** Pocket ID's settings and keys are loaded once in 10 minutes for all sign-ins together, and after
   a failure not again for 5 seconds. They are also loaded again when an ID token has an unknown key, which only Pocket ID itself can bring about,
   so a changed key needs no restart. A made-up answer still costs Pocket ID one refused request for a token.
@@ -110,6 +113,62 @@ Things that are easy to break:
   The Pocket ID client must not require them.
 - **One host.** Pocket ID's published addresses must be on the issuer's host. A setup where the token
   address is on an internal host is refused.
+
+### Handing over to the Android app
+
+The official Jellyfin Android app shows the web client in a WebView without WebAuthn, so Pocket ID cannot use a passkey
+there. A plugin cannot change that. The person signs in in the phone's browser instead, and the app gets the session.
+This is for the Android app only. It was tested with the official app 2.7.3 and Chrome 133 in an Android 16 emulator with
+Jellyfin 12.4, signing in at Pocket ID with a one-time code. **The passkey prompt itself and a real phone are not tested
+in the app.** iOS is not tested. Native and TV apps still use
+[Quick Connect](QUICK-CONNECT.md).
+
+1. `GET start` from a User-Agent with `; wv)`, without `link=true` or `direct=true`, keeps a request for five minutes and
+   shows a page: a link with a random ID that opens in the browser, a number from 10 to 99, and "Back to Jellyfin", which
+   just leaves the request to expire. The app also gets a cookie with a second secret (`__Host-PocketIdWait`, `HttpOnly`,
+   `SameSite=Strict`). If the WebView does have `PublicKeyCredential`, the page goes on to the direct way
+   (`direct=true`) at once. The page does not offer that way otherwise: without passkeys Pocket ID leads nowhere in the
+   app, and Back does not return from it.
+2. The link (`start?handover=<ID>`) starts an ordinary sign-in in the browser: PKCE, state, nonce and browser cookie.
+   The ID travels in the encrypted cookie of that sign-in. It can be started again until it is answered or expires.
+3. The callback prepares the account and, instead of giving the browser a ticket for a session, asks whether the app may
+   sign in. It names the person and says whom the question is for. If the app asked from the same network as the browser
+   (the same IPv4 address, or the same first 64 bits of IPv6), it shows the app's number. Otherwise, also between IPv4
+   and IPv6, the person has to choose that number out of three. One wrong choice ends the request.
+4. `POST handover/approve` needs the ticket of that page, the browser's `SameSite=Strict` cookie and `Origin`. The page
+   cannot be framed. Only the first answer to a request counts.
+5. The app's page asks `POST handover/wait` every two seconds, and when it comes back to the front. That needs the app's
+   cookie and `Origin`. After an approval it answers once with an ordinary ticket, bound to the WebView with the ticket
+   cookie. `complete` then makes every check of any sign-in: disabled account, remote access, schedule, lost access,
+   sign-out notices and the device limit. Remote access is judged by the app's address.
+
+**What keeps it safe**
+
+- The ID in the link starts a sign-in and nothing else. It gives neither a session nor the state of the request; for
+  both, the app's cookie is needed.
+- The browser never gets a Jellyfin session from this.
+- IDs and secrets are stored as hashes and are not written to the log. Like the callback, `start` removes the query from
+  the request before Jellyfin can log it. A reverse proxy's log can still hold the ID, which is of little use (see above).
+- One network keeps 20 requests, and the server 10,000; the oldest goes first. So somebody with very many addresses can
+  push out other people's waiting requests, who then start again.
+
+**The risk that is left.** Somebody can start a request in their own app and send the link to somebody else. **A person
+who approves a request that somebody else started signs that person in to their own account.** Against this there are the
+words on the page, and the number when the two are on different networks. Neither helps against somebody who is believed:
+they can tell the number too. On the same network, one button is enough. Somebody who is signed in at Pocket ID in that
+browser may reach the question without being asked for their passkey.
+
+Also:
+
+- **Behind a reverse proxy, set Jellyfin's known proxies.** Otherwise every request seems to come from the proxy: the number
+  is never to be chosen, and the whole server shares one limit of 20 waiting apps.
+- The app's session belongs to the Pocket ID session of the browser. Signing out of Pocket ID there
+  [signs the app out too](#signing-out), unlike a TV with Quick Connect.
+- The app has to be connected to the public URL, as for every sign-in here.
+- After approval the person returns with the phone's recent apps, not with Back, which in the browser leads into Pocket
+  ID's old pages. The app completes the sign-in when it comes to the front. If Android closed it meanwhile, one starts again.
+- Jellyfin's device list shows the session as "Jellyfin Web", separate from the app's own entry.
+- If the answer with the ticket gets lost on the way, the person starts again.
 
 ### Logs
 
@@ -379,6 +438,26 @@ administrator. When an administrator clicks "Add the button", `LoginButton` puts
 - It changes or removes only a line that is exactly as it wrote it, wherever that is now. If anything else in the text mentions
   the button's class or `/PocketId/start`, somebody edited it (`Edited`): then nothing is changed, and the page says so.
 - Changing the public URL does not change the button. There is a warning until an administrator corrects it.
+
+### The login page without passwords
+
+While passwords are refused for everyone, `LoginButton` (`LoginPresentation.cs`) adds two things: a second line to the
+login text, with a checkbox in a label, and an `@import` of `/PocketId/login.css` to Jellyfin's Custom CSS. The endpoint
+answers with styles only in that mode. The styles are all there is to it, with no script:
+
+- Jellyfin's wrappers step aside (`display: contents`), so that its buttons and the plugin's form one ordered column.
+- **Admin Login** is the label of the checkbox. While it is checked, Jellyfin's password form is shown as a window. The
+  backdrop, "Back to sign in", is part of the same label, so a click outside the window unchecks it.
+- Forgot Password is put between the window and the way back. The other buttons behind the window are hidden, so that the
+  Tab key does not reach them.
+- They apply only to a page with the button and the checkbox, in a browser with `:has()` and CSS nesting. Otherwise the
+  checkbox stays hidden and Jellyfin's form is as always.
+
+**They depend on Jellyfin's class names and layout**, which are not a public interface: `#loginPage`, `.readOnlyContent`,
+`.visualLoginForm`, `.manualLoginForm`, `.btnManual`, `.btnCancel`, `.btnQuick`, `.btnSelectServer`,
+`.btnForgotPassword`, `.loginDisclaimerContainer`, `.loginDisclaimer`, `.sectionTitle`, `.inputContainer`,
+`.emby-button.block` and the variable `--jf-palette-background-paper`. [Check them](TESTING.md#checked-by-hand) with every
+new Jellyfin version. This changes how the page looks and nothing else: the server refuses the passwords.
 
 ### Sessions
 

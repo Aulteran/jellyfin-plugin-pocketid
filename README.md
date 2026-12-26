@@ -65,10 +65,10 @@ Each person is linked by their permanent Pocket ID user ID, never by name or ema
 Join the group and a Jellyfin account appears, with access to every library. Leave it and the person is signed out and their account is disabled. The plugin never deletes an account, so whoever comes back finds everything as it was.
 
 ### Passkeys in the browser, Quick Connect on the TV
-One click adds a **Sign in with Pocket ID** button to the login page. TVs and apps use Jellyfin's own [Quick Connect](docs/QUICK-CONNECT.md): the screen shows a short code, and people approve it in a browser where they're already signed in. Nobody types a password with a remote.
+One click adds a **Sign in with Pocket ID** button to the login page. The official Android app can [continue in the phone's browser](docs/QUICK-CONNECT.md#the-android-app) to use a passkey (tested in an emulator, not yet on a real phone). TVs and native apps use Jellyfin's own [Quick Connect](docs/QUICK-CONNECT.md): the screen shows a short code, and people approve it in a browser where they're already signed in. Nobody types a password with a remote.
 
 ### Passwords, until you're ready
-Existing passwords keep working by default. Later, you can refuse them for the people you choose, or for everyone except your recovery administrator. With global refusal and the Pocket ID login button installed, compatible Jellyfin Web versions hide the standard sign-in fields. **Admin Login** reveals the recovery form. Quick Connect remains available. Unsupported or customized web clients fall back to the standard form. The server still enforces the password setting, and you can reverse it.
+Existing passwords keep working by default. Later, you can refuse them for the people you choose, or for everyone except your recovery administrator. Refuse them for everyone, with the login button added, and the login page becomes one column: **Sign in with Pocket ID**, Quick Connect and a small **Admin Login** link, which opens the password form in a window. You can reverse the setting at any time.
 
 ### A way back in
 Your **recovery administrator** is a local Jellyfin account that is never linked to Pocket ID and can always use a password. The plugin won't refuse anyone's password until that account is ready.
@@ -144,7 +144,7 @@ It stays with their disabled account, and they get that same account back if you
 Whoever is signed in stays signed in. New sign-ins need a Jellyfin password until it's back. Your recovery administrator always has one, and [Recovery](docs/RECOVERY.md#pocket-id-does-not-work) covers everyone else.
 
 **Will it work with my TV?**
-If its Jellyfin app offers Quick Connect, that's the way in. The plugin can't add a Pocket ID button to the apps.
+If its Jellyfin app offers Quick Connect, that's the way in. The plugin can't add a Pocket ID button to TV and native apps.
 
 **Can I remove it again?**
 Yes, and every account stays. Allow passwords first, as the [uninstall guide](docs/UNINSTALL.md) explains.

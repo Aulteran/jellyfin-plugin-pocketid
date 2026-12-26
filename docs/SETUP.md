@@ -133,7 +133,15 @@ Use each token for **one** Pocket ID client only. Two clients with the same toke
 
 A new account can see all libraries. Change that on the user's page in Jellyfin. The plugin keeps your changes.
 
-For TVs and apps, see [Quick Connect](QUICK-CONNECT.md).
+In the official Android app, the same button leads through the phone's browser, so that passkeys work: see
+[The Android app](QUICK-CONNECT.md#the-android-app). That was tested in an Android emulator, not on a real phone, and iOS is not tested. For this:
+
+- Connect the app to the public address from the settings.
+- If there is a reverse proxy in front of Jellyfin, enter its address under Dashboard, **Networking**, **Known proxies**.
+  Without that, Jellyfin sees every request as coming from the proxy, and the plugin cannot tell that somebody approves
+  from another network than the app's.
+
+For TVs and native apps, see [Quick Connect](QUICK-CONNECT.md).
 
 ## 8. Turn off passwords, if you want to
 
@@ -144,7 +152,11 @@ administrator can always use a password.
 
 This signs nobody out. Sessions that are open stay open.
 
-With global refusal and the Pocket ID login button installed, compatible Jellyfin Web versions hide the standard username and password fields. Choose **Admin Login** to reveal the recovery form. Quick Connect remains available. Unsupported or customized web clients fall back to the standard form. The server still enforces the password setting.
+When passwords are refused for everyone and the login button is added, the login page shows one column: **Sign in with
+Pocket ID**, Quick Connect and a small **Admin Login** link. Admin Login opens the password form in a window, with
+**Forgot Password** below it. A click outside the window or **Back to sign in** closes it. Browsers without CSS `:has()`
+and nesting, and web clients that the styles do not fit, get Jellyfin's normal form. The server enforces the password
+setting whatever the page shows.
 
 ## What to expect
 

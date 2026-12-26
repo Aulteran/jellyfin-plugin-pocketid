@@ -1,8 +1,8 @@
 namespace Jellyfin.Plugin.PocketId.SignIn;
 
 /// <summary>
-/// Short-lived, single-use values in memory, each made for somebody who has proved who they are. When someone has too
-/// many, their own oldest one goes, so nobody can push out those of others.
+/// Short-lived, single-use values in memory, each with an owner: somebody who has proved who they are, or for an app that
+/// waits, its network. When an owner has too many, their own oldest one goes, so one owner cannot push out those of others.
 /// </summary>
 /// <typeparam name="T">What is kept.</typeparam>
 /// <param name="time">The clock.</param>
@@ -72,6 +72,23 @@ public sealed class PendingStore<T>(TimeProvider time, TimeSpan lifetime, int ca
 
             Remove(node);
             return node.Value.Value;
+        }
+    }
+
+    /// <summary>Looks at a value and leaves it in.</summary>
+    /// <param name="key">The secret.</param>
+    /// <returns>The value, or null if there is none or it is too old.</returns>
+    public T? Find(string? key)
+    {
+        if (string.IsNullOrEmpty(key) || key.Length > 256)
+        {
+            return null;
+        }
+
+        lock (_lock)
+        {
+            RemoveExpired();
+            return _entries.TryGetValue(Secrets.Hash(key), out var node) ? node.Value.Value : null;
         }
     }
 

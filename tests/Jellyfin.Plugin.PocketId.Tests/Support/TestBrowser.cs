@@ -19,6 +19,9 @@ internal sealed partial class TestBrowser : IDisposable
 
     public CookieContainer Cookies { get; } = new();
 
+    /// <summary>Gets the headers that go with every request, to say what and where this browser is.</summary>
+    public System.Net.Http.Headers.HttpRequestHeaders Headers => _http.DefaultRequestHeaders;
+
     public Cookie? TicketCookie => Cookies.GetCookies(new Uri(_host.PublicUrl))["PocketId"];
 
     public void Dispose() => _http.Dispose();

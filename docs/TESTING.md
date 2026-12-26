@@ -60,6 +60,12 @@ say. The lab's test browser writes each code, state, nonce, cookie, ticket, acce
 `data/run/secrets-seen.json`, and the SCIM tests write their tokens there. The `Logs` round looks for them, for the client secret and for anything shaped like an
 ID token. It leaves out one line, which is Jellyfin's own: `Logging out access token ...`.
 
+## The hand-over to the Android app
+
+`HandOverTests`, in the unit tests and the lab, use two clients with their own cookies: one says it is an Android
+WebView, the other is the browser. Expiry after five minutes and the limits on waiting requests are in the unit tests
+only, which have a clock that can be moved. No test runs the Android app.
+
 ## Checked by hand
 
 No automated test runs the page's script in a real browser. Do this after a change to `Pages.cs`, and
@@ -97,6 +103,28 @@ and for every new Jellyfin version:
 10. With a warning on one tab, look at the others. Each must show one line about it that leads to Overview, and the count must be on the tab.
 11. Follow [Installing](INSTALL.md) and [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, not `all`), with a new
    group and client made in Pocket ID's pages. The names of the buttons there change with Pocket ID's versions.
+
+The styles of the login page without passwords are not looked at by any automated test. Do this after a change in
+`LoginPresentation.cs`, and for every new Jellyfin version: add the login button, refuse passwords for everyone, and open
+the login page signed out at 1280x800, 375x812 and 812x375.
+
+1. Closed, it is one column: **Sign in with Pocket ID**, Quick Connect and the **Admin Login** link. No password fields.
+2. **Admin Login** opens the window with Forgot Password below it. The recovery administrator can sign in there. A click
+   outside and **Back to sign in** close it. Forgot Password opens its page.
+3. Allow passwords again: Jellyfin's normal form is back.
+
+The script of the hand-over pages does not run in an automated test either. Do this after a change to it, in 375x812 and
+dark. A desktop browser has passkeys and is no WebView, so put a small proxy on another localhost port in front of the lab
+that adds `; wv)` to the User-Agent of `/PocketId/start`, removes `window.PublicKeyCredential` on that page and rewrites the
+port. Open the app's page through it, and its link in another tab, directly.
+
+1. Both pages must show the same number. After **Sign in the app**, the first tab must open Jellyfin, signed in.
+2. Start again and press **Cancel**. The app's page must say so, offer **Try again** and stop asking the server.
+3. Get a link with `curl`, a `; wv)` User-Agent and `X-Forwarded-For: 203.0.113.7`. The browser must offer three numbers.
+
+Done on 2026-12-25 in a Chromium browser with Jellyfin 12.0: all three, and a wrong number. A whole sign-in was also done
+with the official Android app 2.7.3 and Chrome 133 in an Android 16 emulator with Jellyfin 12.4, with a one-time code at
+Pocket ID. Not tried: the passkey prompt and a real phone with the app, iOS.
 
 To see a picture in Jellyfin's own pages: sign in with Pocket ID, change the picture in Pocket ID, sign in again and look at the user menu.
 The lab tests check this through Jellyfin's API.
