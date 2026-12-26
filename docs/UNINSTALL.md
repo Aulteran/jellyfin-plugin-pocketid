@@ -3,15 +3,15 @@
 **Allow passwords before you remove the plugin.** Otherwise the accounts whose passwords are refused stay
 closed.
 
-1. **Allow passwords.** Dashboard, **Pocket ID**, **Jellyfin passwords**, choose **Everybody** and save.
-2. **Check that nothing is left.** Under **Needs your attention** there must be no message that the passwords
+1. **Allow passwords.** Dashboard, **Pocket ID**, **Passwords**, choose **Everybody** and save.
+2. **Check that nothing is left.** On the **Overview** tab, under **Needs your attention**, there must be no message that the passwords
    setting has not reached an account yet. If there is one, load the page again after a minute.
 3. **Give people a password.** Accounts that the plugin created have a random password that nobody knows. Under
    Dashboard, **Users**, set a new one for everybody who should go on using Jellyfin.
-4. **Remove the button** from the login page: under **Button on the login page**, click **Remove the button**.
+4. **Remove the button** from the login page: on the **Connection** tab, click **Remove the button**.
    The rest of your text stays. If you changed the button by hand, remove it under Dashboard, **Branding**.
 5. **Stop syncing.** In Pocket ID, open the client's **SCIM** tab and click **Disable provisioning**. Then, on
-   the plugin's page, click **Revoke the token**.
+   the plugin's **Sync** tab, click **Revoke the token**.
 6. **Remove the plugin** under Dashboard, **Plugins**, and restart Jellyfin. If you installed it from the catalogue, you can also remove
    its address under **Manage Repositories**.
 7. **Delete what is left**, if you do not want to come back: the folder `pocketid` in Jellyfin's data folder,

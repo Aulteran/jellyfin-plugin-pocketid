@@ -14,16 +14,38 @@ const warningTexts = {
     setupAccountLeftOver: (w, name) => `The account ${name} was left behind when creating an account was interrupted. It is disabled and not needed. You can delete it under Dashboard, Users.`,
     jellyfinNotTested: w => `This is Jellyfin ${w.detail}, which is newer than the last version the plugin was tested with. Check that signing in still works, and look for a newer version of the plugin.`,
     linkedToOtherIssuer: w => `Accounts linked to another Pocket ID address: ${w.detail}. These people cannot sign in with Pocket ID. Remove each link and link the account again.`,
-    scimGroupNotChosen: () => 'The group ID is empty, so syncing gives nobody access. Choose the group under "Sync from Pocket ID".',
+    scimGroupNotChosen: () => 'The group ID is empty, so syncing gives nobody access. Choose the group on the Sync tab.',
     scimGroupNotSent: () => 'Pocket ID has not sent the group that is chosen for syncing. Check that the group ID is right and that the client in Pocket ID is restricted to this group.',
     scimGroupLooksDifferent: w => `The group name in the settings and the group chosen for syncing ("${w.detail}") look like different groups. Check that both are the same one. If they are, you can ignore this.`,
     loginButtonOldAddress: () => 'The button on the login page leads to another address than the public address in the settings. Correct it under "Button on the login page".'
 };
 
+// A short title for every warning, the tab it belongs to, and where on it. One without a tab is shown on all of them.
+const warningPlaces = {
+    administratorWithoutAccess: ['An administrator has lost access', 'People', 'pidLinksTitle'],
+    recoveryAdministratorUnusable: ['The recovery administrator cannot sign in', 'Connection', 'pidRecoveryAdmin'],
+    recoveryAdministratorLockout: ['The recovery administrator can be locked out', 'Connection', 'pidRecoveryAdmin'],
+    recoveryAdministratorNoRemoteAccess: ['The recovery administrator cannot connect from outside', 'Connection', 'pidRecoveryAdmin'],
+    recoveryAdministratorSchedule: ['The recovery administrator has an access schedule', 'Connection', 'pidRecoveryAdmin'],
+    recoveryAdministratorClosedNow: ['The recovery administrator cannot sign in at this hour', 'Connection', 'pidRecoveryAdmin'],
+    passwordSettingPending: ['The passwords setting has not reached everybody', 'Passwords', 'pidPasswordsTitle'],
+    signOutPending: ['Somebody is not signed out everywhere yet', 'People', 'pidLinksTitle'],
+    passwordRefusedOutsideSetting: ['A password is refused although it is allowed', 'Passwords', 'pidPasswordsTitle'],
+    setupAccountLeftOver: ['An unused account was left behind', 'People', 'pidLinksTitle'],
+    jellyfinNotTested: ['This Jellyfin is newer than the plugin was tested with'],
+    linkedToOtherIssuer: ['Some links belong to another Pocket ID address', 'People', 'pidLinksTitle'],
+    scimGroupNotChosen: ['No group is chosen for syncing', 'Sync', 'pidGroupsTitle'],
+    scimGroupNotSent: ['The chosen group has not arrived', 'Sync', 'pidGroupsTitle'],
+    scimGroupLooksDifferent: ['The group name and the chosen group differ', 'Sync', 'pidGroupsTitle'],
+    loginButtonOldAddress: ['The login button leads to another address', 'Connection', 'pidButtonTitle']
+};
+
+const tabNames = ['Overview', 'Connection', 'People', 'Sync', 'Passwords'];
+
 const scimProblems = {
     Failed: 'The plugin could not do what Pocket ID asked. Jellyfin\'s log has details.',
     BadRequest: 'Pocket ID sent something that the plugin does not understand.',
-    SomeoneWaits: 'Somebody in the group could not get an account and waits for you. See "People waiting for you".',
+    SomeoneWaits: 'Somebody in the group could not get an account and waits for you. See "People waiting for you" on the People tab.',
     GroupsNotSent: 'Pocket ID sent people but no groups, so the plugin cannot see who has access. Restrict the client in Pocket ID to the Jellyfin group.',
     TooMany: 'Pocket ID has more people, groups or members than the plugin keeps, so it refused new ones. Everybody who was there before still works. Restrict the client in Pocket ID to the Jellyfin group.',
     GroupRemoved: 'The chosen group was deleted in Pocket ID, or the client there does not allow it any more.'
@@ -83,7 +105,7 @@ async function call(method, path, body, wantsStatus) {
 
     if (!response.ok) {
         throw new Problem(
-            answer?.message ?? (answer?.errors ? 'Some settings are not right. See below.' : `Jellyfin refused this (${response.status}).`),
+            answer?.message ?? (answer?.errors ? 'Some settings are not right. See the fields marked "Problem".' : `Jellyfin refused this (${response.status}).`),
             answer?.errors);
     }
 
@@ -103,8 +125,15 @@ function element(tag, text, className) {
     return made;
 }
 
-function button(text, onClick, label) {
-    const made = element('button', text, 'raised emby-button');
+/** An element with others in it. */
+function box(tag, className, ...children) {
+    const made = element(tag, undefined, className);
+    made.append(...children);
+    return made;
+}
+
+function button(text, onClick, label, className = 'raised emby-button') {
+    const made = element('button', text, className);
     made.type = 'button';
     if (label) {
         made.setAttribute('aria-label', label);
@@ -120,6 +149,8 @@ function option(value, text) {
     return made;
 }
 
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
 const when = date => new Date(date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function (view) {
@@ -128,24 +159,51 @@ export default function (view) {
 
     let data = {};
     let shown = 0;
+    let tab = 'Overview';
     let closeDialog = () => {};
+
+    // What the two forms showed before anybody changed something in them.
+    let filledSettings = {};
+    let filledPasswords = '';
+
+    const icon = kind => find('pidIcons').content.querySelector(`.pid-icon-${kind}`).cloneNode(true);
+
+    /** Makes an element a box with an icon: good, warning or bad. */
+    function fillNotice(target, kind, ...children) {
+        target.className = `pid-notice pid-${kind}`;
+        target.replaceChildren(icon(kind), box('div', undefined, ...children));
+        return target;
+    }
+
+    const notice = (kind, text) => fillNotice(element('div'), kind, element('p', text));
+
+    /** A line with an icon. */
+    const state = (kind, text) => box('div', 'pid-state', icon(kind), element('span', text));
 
     function nameOf(id) {
         return data.users.find(u => same(u.id, id))?.name ?? 'a deleted account';
     }
 
+    /** Whether nothing has the focus, or still a button of the question that was just closed. */
+    function isFocusLost() {
+        const active = document.activeElement;
+        return !active || active === document.body || find('pidDialog').contains(active);
+    }
+
     function say(text, kind) {
-        const box = find('pidMessage');
-        box.className = `pid-box pid-${kind}`;
+        const message = find('pidMessage');
+        message.className = 'pid-message';
+        find('pidMessageIcon').replaceChildren(icon(kind));
         find('pidMessageText').textContent = text;
         // The button that was used may be gone. Somebody with a keyboard must not start again at the top.
-        if (!document.activeElement || document.activeElement === document.body) {
-            box.focus({ preventScroll: true });
+        if (isFocusLost()) {
+            message.focus({ preventScroll: true });
         }
     }
 
     function hush() {
-        find('pidMessage').className = 'pid-box pid-empty';
+        find('pidMessage').className = 'pid-message pid-empty';
+        find('pidMessageIcon').replaceChildren();
         find('pidMessageText').textContent = '';
     }
 
@@ -166,8 +224,13 @@ export default function (view) {
             }
         } catch (error) {
             if (visit === shown) {
-                showFieldProblems(error.fields);
-                focus = () => find('pidSettings').querySelector('[aria-invalid=true]')?.focus();
+                if (error.fields) {
+                    // Somebody may have gone to another tab meanwhile.
+                    openTab('Connection');
+                    showFieldProblems(error.fields);
+                    focus = () => goTo(find('pidSettings').querySelector('[aria-invalid=true]'));
+                }
+
                 say(error instanceof Problem ? error.message : 'Something went wrong on this page. Load it again.', 'bad');
             }
 
@@ -177,9 +240,8 @@ export default function (view) {
         } finally {
             trigger.disabled = false;
             focus();
-            // A disabled button loses the focus. After a question that was cancelled, nothing else has it, or still the closed dialog.
-            const active = document.activeElement;
-            if (visit === shown && (active === document.body || find('pidDialog').contains(active))) {
+            // A disabled button loses the focus. After a question that was cancelled, nothing else has it.
+            if (visit === shown && isFocusLost()) {
                 trigger.focus();
             }
         }
@@ -210,9 +272,38 @@ export default function (view) {
         return list;
     }
 
+    // Tabs
+
+    /** Shows a tab. The others are only hidden, so nothing that was typed in them is lost. */
+    function openTab(name) {
+        tab = name;
+        for (const each of tabNames) {
+            const isOpen = each === name;
+            find(`pidTab${each}`).setAttribute('aria-selected', isOpen);
+            find(`pidTab${each}`).tabIndex = isOpen ? 0 : -1;
+            find(`pidPanel${each}`).hidden = !isOpen;
+        }
+
+        hush();
+        showAttention();
+        showSaving();
+    }
+
+    /** Moves the focus to a heading or a field, away from what stays at the bottom of the page. */
+    function goTo(target) {
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: target.matches('h2') ? 'start' : 'center' });
+    }
+
+    function openAt(name, id) {
+        openTab(name);
+        goTo(find(id));
+    }
+
     // Showing
 
-    async function load(fillForm) {
+    /** Loads everything. Changes that are not saved stay, but not in the forms that are named: 'settings' and 'passwords'. */
+    async function load(...refilled) {
         const visit = shown;
         const status = await call('GET', 'status');
         if (visit !== shown) {
@@ -223,8 +314,8 @@ export default function (view) {
         find('pidStore').hidden = isReady;
         find('pidMain').hidden = !isReady;
         if (!isReady) {
-            find('pidStore').className = 'pid-box pid-bad';
-            find('pidStore').textContent = storeProblems[status.store] ?? 'The plugin\'s stored data cannot be used.';
+            find('pidSave').hidden = true;
+            fillNotice(find('pidStore'), 'bad', element('p', storeProblems[status.store] ?? 'The plugin\'s stored data cannot be used.'));
             return;
         }
 
@@ -237,17 +328,16 @@ export default function (view) {
         }
 
         data = { settings, users, links, waiting, warnings, passwords, scim, loginButton };
-        if (fillForm) {
-            showSettings();
-        }
-
-        showWarnings();
+        showSettings(!refilled.includes('settings'));
+        showPasswords(!refilled.includes('passwords'));
         showAddresses();
         showLinks();
         showScim();
         showWaiting();
         showLoginButton();
-        showPasswords();
+        showOverview();
+        showAttention();
+        showSaving();
     }
 
     function warningText(w) {
@@ -255,40 +345,148 @@ export default function (view) {
         return w.since ? `${text} Since ${when(w.since)}.` : text;
     }
 
-    function showWarnings() {
-        const list = find('pidWarnings');
-        list.replaceChildren(...data.warnings.map(w => element('li', warningText(w), 'pid-box pid-warning')));
+    /** Everything that somebody should do something about: the warnings, and what the page sees itself. */
+    function findAttention() {
+        const all = data.warnings.map(w => {
+            const [title, place, target] = warningPlaces[w.kind] ?? ['Something needs your attention'];
+            return { title, place, target, text: warningText(w) };
+        });
         if (data.waiting.length) {
-            list.append(element('li', `Waiting for your decision: ${data.waiting.length}. See "People waiting for you".`, 'pid-box pid-warning'));
+            all.push({
+                title: `${plural(data.waiting.length, 'person is', 'people are')} waiting for your decision`, place: 'People', target: 'pidWaitingTitle',
+                text: 'They cannot use Jellyfin with Pocket ID until you link an account to them or create one.'
+            });
         }
 
-        if (!data.settings.recoveryAdminId) {
-            list.append(element('li', 'No recovery administrator is chosen. Choose one in the settings.', 'pid-box pid-warning'));
+        // Before the settings are saved for the first time, these two are steps of the setup.
+        if (data.settings.publicUrl && !data.settings.recoveryAdminId) {
+            all.push({ title: 'No recovery administrator is chosen', place: 'Connection', target: 'pidRecoveryAdmin', text: 'Choose one in the settings.' });
         }
 
-        if (!data.scim.isOn) {
-            list.append(element('li', 'Syncing from Pocket ID is off. The setup is not complete without it.', 'pid-box pid-warning'));
+        if (data.settings.publicUrl && !data.scim.isOn) {
+            all.push({ title: 'Syncing from Pocket ID is off', place: 'Sync', target: 'pidScimTitle', text: 'The setup is not complete without it.' });
         }
 
-        if (!list.children.length) {
-            list.append(element('li', 'Nothing.', 'pid-box pid-good'));
+        return all;
+    }
+
+    /** Complete on the overview and on the tab where they belong. On the others, one line says how many more there are. */
+    function showAttention() {
+        const all = findAttention();
+        const isSetUp = !!data.settings.publicUrl;
+        const isOverview = tab === 'Overview';
+        const here = all.filter(a => isOverview || !a.place || a.place === tab);
+        const list = element('ul', undefined, 'pid-warnings');
+        list.append(...here.map(a => {
+            const item = box('li', undefined, icon('warning'), box('div', undefined, element('strong', a.title), element('p', a.text)));
+            if (a.place && isOverview) {
+                item.append(button(`Go to ${a.place}`, () => openAt(a.place, a.target), `Go to ${a.place}: ${a.title}`));
+            }
+
+            return item;
+        }));
+        const elsewhere = all.length - here.length;
+        if (elsewhere) {
+            const text = `${elsewhere} ${here.length ? 'more ' : ''}on ${elsewhere === 1 ? 'another tab' : 'other tabs'}`;
+            list.append(box('li', undefined, icon('warning'), box('div', undefined,
+                button(text, () => openAt('Overview', 'pidAttentionTitle'), `${text}. Show them on the overview`, 'pid-link'))));
+        }
+
+        const parts = all.length ? [list] : isSetUp ? [notice('good', 'Nothing.')] : [];
+        if (!isSetUp) {
+            parts.unshift(element('p', `Nobody can sign in with Pocket ID yet. ${isOverview ? 'Follow the steps below from top to bottom.' : 'The Overview tab shows the steps.'}`));
+        }
+
+        find('pidAttention').hidden = isSetUp && !all.length && !isOverview;
+        find('pidAttentionTitle').textContent = all.length ? `Needs your attention (${all.length})` : isSetUp ? 'Needs your attention' : 'Not set up yet';
+        find('pidAttentionList').replaceChildren(...parts);
+    }
+
+    /** A line of the overview that leads to its place. */
+    function goRow(kind, label, value, detail, place, target) {
+        const row = button(undefined, () => openAt(place, target), undefined, 'pid-go');
+        const text = element('span', value, 'pid-value');
+        if (detail) {
+            text.append(element('small', detail));
+        }
+
+        row.append(icon(kind), element('strong', label), text, icon('chevron'));
+        return box('li', undefined, row);
+    }
+
+    function showOverview() {
+        const { settings: s, scim, links, waiting, passwords } = data;
+        const isSetUp = !!s.publicUrl;
+        const all = findAttention();
+        const rate = (place, isGood = true) => all.some(a => a.place === place || a.target === place) ? 'warning' : isGood ? 'good' : 'todo';
+        const host = url => url.replace(/^https?:\/\//, '');
+        // The last problem stays stored. It counts only until Pocket ID has made contact again.
+        const hasFailed = scim.lastFailure && !(new Date(scim.lastContactAt) > new Date(scim.lastFailureAt));
+        const [buttonKind, buttonText] = {
+            None: ['todo', 'Not on the login page'],
+            Current: ['good', 'On the login page'],
+            OldAddress: ['warning', 'Leads to another address'],
+            Edited: ['warning', 'Changed by hand']
+        }[data.loginButton?.state] ?? ['todo', 'Not there yet'];
+
+        find('pidStatusSection').hidden = !isSetUp;
+        find('pidStatus').replaceChildren(...isSetUp ? [
+            goRow('good', 'Settings', 'Saved', `${host(s.publicUrl)} signs in at ${host(s.issuerUrl)}`, 'Connection', 'pidSettingsTitle'),
+            goRow(rate('pidRecoveryAdmin'), 'Recovery administrator', s.recoveryAdminId ? nameOf(s.recoveryAdminId) : 'Not chosen yet',
+                rate('pidRecoveryAdmin') === 'good' ? '' : 'Needs your attention, see above', 'Connection', 'pidRecoveryAdmin'),
+            goRow(hasFailed ? 'warning' : rate('Sync', !!scim.lastContactAt), 'Sync', scim.isOn ? 'On' : 'Off',
+                !scim.isOn ? '' : hasFailed ? `Last problem: ${when(scim.lastFailureAt)}`
+                    : scim.lastContactAt ? `Last contact from Pocket ID: ${when(scim.lastContactAt)}` : 'Pocket ID has not made contact yet',
+                'Sync', 'pidScimTitle'),
+            goRow(rate('People', links.length > 0), 'People', links.length ? `${plural(links.length, 'account', 'accounts')} linked` : 'No account is linked yet',
+                waiting.length ? `${waiting.length} waiting for you` : '', 'People', waiting.length ? 'pidWaitingTitle' : 'pidLinksTitle'),
+            goRow(buttonKind, 'Login page button', buttonText, '', 'Connection', 'pidButtonTitle'),
+            goRow(rate('Passwords'), 'Jellyfin passwords', {
+                Allow: 'Everybody can use one',
+                RefuseSelected: `Everybody except ${plural(passwords.selected.length, 'person', 'people')}`,
+                RefuseEveryone: 'Only the recovery administrator'
+            }[passwords.mode], '', 'Passwords', 'pidPasswordsTitle')
+        ] : []);
+
+        const hasButton = !!data.loginButton && data.loginButton.state !== 'None';
+        // Each has a text, whether it is done (or a word if nobody can tell or it is not needed), where it is, and a hint.
+        const steps = [
+            ['Fill in the settings', isSetUp, 'Connection', 'pidSettingsTitle'],
+            ['Choose the recovery administrator', !!s.recoveryAdminId, 'Connection', 'pidRecoveryAdmin'],
+            ['Copy the addresses into Pocket ID', 'Check in Pocket ID', 'Connection', 'pidAddressesTitle', 'The plugin cannot see whether this is done.'],
+            ['Link the accounts that people already have', links.length > 0 || 'If there are any', 'People', 'pidLinkTitle', 'Do it before the next step.'],
+            ['Create the sync token and enter it in Pocket ID', scim.isOn && !!scim.lastContactAt, 'Sync', 'pidScimTitle',
+                scim.isOn ? 'The token exists, but Pocket ID has not made contact yet.' : ''],
+            ['Choose the group for syncing', !!s.scimGroupId, 'Sync', 'pidGroupsTitle', 'Pocket ID sends it with the first sync.'],
+            ['Add the button to the login page', hasButton || 'Optional', 'Connection', 'pidButtonTitle'],
+            ['Decide who can use a Jellyfin password', passwords.mode !== 'Allow' || 'Optional', 'Passwords', 'pidPasswordsTitle',
+                'Do this last, when signing in with Pocket ID works.']
+        ];
+        const next = steps.findIndex(([, isDone]) => isDone === false);
+        const rows = box('ol', 'pid-rows', ...steps.map(([label, isDone, place, target, hint], i) => goRow(
+            isDone === true ? 'good' : i === next ? 'next' : 'todo', `${i + 1}. ${label}`,
+            isDone === true ? 'Done' : isDone || (i === next ? 'Do this next' : 'To do'), isDone === true ? '' : hint, place, target)));
+
+        // What is left to do comes first. When nothing is, the steps only take up room.
+        if (next < 0) {
+            find('pidSetup').replaceChildren(box('details', undefined, element('summary', 'Show the setup steps. The required ones are done.'), rows));
+            find('pidPanelOverview').append(find('pidSetup'));
+        } else {
+            find('pidSetup').replaceChildren(element('h2', 'Setup'), rows);
+            find('pidPanelOverview').prepend(find('pidSetup'));
         }
     }
 
-    function showSettings() {
-        const s = data.settings;
-        for (const [id, value] of [
-            ['pidPublicUrl', s.publicUrl], ['pidIssuerUrl', s.issuerUrl], ['pidClientId', s.clientId], ['pidClientSecret', ''],
-            ['pidGroupName', s.groupName], ['pidScimGroupId', s.scimGroupId]
-        ]) {
-            find(id).value = value ?? '';
-        }
+    const settingsInputs = () => [...find('pidSettings').querySelectorAll('[name]')];
+    const isChanged = input => input.value.trim() !== filledSettings[input.name];
 
-        find('pidClientSecretHelp').textContent = s.hasClientSecret
-            ? 'A secret is stored. It is never shown. Leave this empty to keep it.'
-            : 'No secret is stored yet. Pocket ID shows it once, when you create the client.';
+    function showSettings(keepsChanges) {
+        const s = data.settings;
         const select = find('pidRecoveryAdmin');
-        const options = data.users.filter(u => u.canBeRecoveryAdmin || same(u.id, s.recoveryAdminId)).map(u => option(u.id, u.name));
+        const kept = new Map(settingsInputs().filter(i => keepsChanges && isChanged(i)).map(i => [i, i.value]));
+        const options = data.users
+            .filter(u => u.canBeRecoveryAdmin || same(u.id, s.recoveryAdminId) || u.id === kept.get(select))
+            .map(u => option(u.id, u.name));
         if (!s.recoveryAdminId) {
             options.unshift(option('', 'Choose one'));
         } else if (!data.users.some(u => same(u.id, s.recoveryAdminId))) {
@@ -296,12 +494,69 @@ export default function (view) {
         }
 
         select.replaceChildren(...options);
-        select.value = data.users.find(u => same(u.id, s.recoveryAdminId))?.id ?? s.recoveryAdminId ?? '';
-        showFieldProblems();
+        filledSettings = {
+            publicUrl: s.publicUrl ?? '', issuerUrl: s.issuerUrl ?? '', clientId: s.clientId ?? '', clientSecret: '',
+            groupName: s.groupName ?? '', scimGroupId: s.scimGroupId ?? '',
+            recoveryAdminId: data.users.find(u => same(u.id, s.recoveryAdminId))?.id ?? s.recoveryAdminId ?? ''
+        };
+        for (const input of settingsInputs()) {
+            input.value = kept.get(input) ?? filledSettings[input.name];
+        }
+
+        if (select.selectedIndex < 0) {
+            select.value = filledSettings.recoveryAdminId;
+        }
+
+        find('pidClientSecretHelp').textContent = s.hasClientSecret
+            ? 'A secret is stored. It is never shown. Leave this empty to keep it.'
+            : 'No secret is stored yet. Pocket ID shows it once, when you create the client.';
+        if (!keepsChanges) {
+            showFieldProblems();
+        }
+    }
+
+    /** Says at the bottom what is not saved, and marks the tabs: how much needs attention, and what is not saved. */
+    function showSaving() {
+        const changed = [
+            ...settingsInputs().some(isChanged) ? ['Connection'] : [],
+            ...readPasswords() !== filledPasswords ? ['Passwords'] : []
+        ];
+        const hasForm = tab === 'Connection' || tab === 'Passwords';
+        const isDirty = changed.includes(tab);
+        find('pidSave').hidden = !hasForm && !changed.length;
+        find('pidSave').classList.toggle('pid-dirty', isDirty || !hasForm);
+        const text = isDirty ? 'Unsaved changes on this tab' : hasForm ? 'No unsaved changes' : `Unsaved changes in ${changed.join(' and ')}`;
+        // Set only when it is new, because a screen reader reads it out.
+        if (find('pidSaveText').textContent !== text) {
+            find('pidSaveText').textContent = text;
+        }
+
+        find('pidSaveGo').hidden = hasForm;
+        find('pidSaveGo').replaceChildren(...hasForm ? [] : changed.map(name => button(`Go to ${name}`, () => openAt(name, `pidTab${name}`))));
+        find('pidDiscard').hidden = !isDirty;
+        find('pidSaveSettings').hidden = tab !== 'Connection';
+        find('pidSavePasswords').hidden = tab !== 'Passwords';
+
+        const all = findAttention();
+        for (const name of tabNames) {
+            const marks = [];
+            const count = all.filter(a => a.place === name).length;
+            if (count) {
+                const sign = element('span', `! ${count}`);
+                sign.setAttribute('aria-hidden', 'true');
+                marks.push(box('span', 'pid-count', sign, element('span', plural(count, 'thing needs your attention', 'things need your attention'), 'pid-only-read')));
+            }
+
+            if (changed.includes(name)) {
+                marks.push(element('span', 'Unsaved', 'pid-unsaved'));
+            }
+
+            find(`pidTab${name}`).querySelector('.pid-marks').replaceChildren(...marks);
+        }
     }
 
     function showFieldProblems(problems) {
-        for (const input of find('pidSettings').querySelectorAll('[name]')) {
+        for (const input of settingsInputs()) {
             const problem = problems?.[input.name];
             find(`pid${input.name[0].toUpperCase()}${input.name.slice(1)}Error`).textContent = problem ?? '';
             input.setAttribute('aria-invalid', problem ? 'true' : 'false');
@@ -321,9 +576,14 @@ export default function (view) {
         const list = find('pidLinks');
         list.replaceChildren(...data.links.map(l => {
             const name = nameOf(l.userId);
-            const item = element('li', undefined, 'pid-box');
-            item.append(element('div', `${name} is linked to ${l.username ?? 'somebody who has not signed in yet'}`));
-            const notes = [accessTexts[l.access] ?? l.access, `linked ${when(l.linkedAt)}`];
+            const who = box('div', 'pid-who',
+                box('div', undefined, element('strong', name), ` is linked to ${l.username ?? 'somebody who has not signed in yet'}`),
+                state(l.access === 'Granted' ? 'good' : l.access === 'Unknown' ? 'todo' : 'warning', accessTexts[l.access] ?? l.access));
+            if (l.issuer !== data.settings.issuerUrl) {
+                who.append(state('warning', 'linked to another Pocket ID address, so it does not work'));
+            }
+
+            const notes = [`linked ${when(l.linkedAt)}`];
             if (l.createdByPlugin) {
                 notes.push('account created by the plugin');
             }
@@ -332,15 +592,11 @@ export default function (view) {
                 notes.push('account disabled by the plugin');
             }
 
-            if (l.issuer !== data.settings.issuerUrl) {
-                notes.push('linked to another Pocket ID address, so it does not work');
-            }
-
-            item.append(element('div', notes.join(' · '), 'pid-help'), element('div', `Pocket ID user ID: ${l.subject}`, 'pid-help'));
+            who.append(element('div', notes.join(' · '), 'pid-help'), element('div', `Pocket ID user ID: ${l.subject}`, 'pid-help'));
             const unlink = button('Remove the link', () => run(unlink, async () => {
                 const isOwn = same(l.userId, ApiClient.getCurrentUserId());
                 if (!await ask(isOwn ? 'Remove your own link?' : `Remove the link of ${name}?`, [
-                    ...isOwn ? [element('p', 'This is your own account. You are signed out too, here and everywhere else, and have to sign in again.', 'pid-box pid-warning')] : [],
+                    ...isOwn ? [notice('warning', 'This is your own account. You are signed out too, here and everywhere else, and have to sign in again.')] : [],
                     element('p', `${name} is signed out everywhere: in browsers, in apps and on TVs. The account stays as it is, with its settings and history.`),
                     element('p', howToGetIn(l)),
                     element('p', 'With Pocket ID this account can be used again only when it is linked again. While the person is in the group in Pocket ID, the next sync or sign-in gives them a new, empty account. If their username is already used here, they wait for your decision instead.'),
@@ -362,13 +618,10 @@ export default function (view) {
 
                 return `The link of ${name} was removed, and the account was signed out everywhere.`;
             }), `Remove the link of ${name}`);
-            const row = element('div', undefined, 'pid-row');
-            row.append(unlink);
-            item.append(row);
-            return item;
+            return box('li', 'pid-item', who, unlink);
         }));
         if (!data.links.length) {
-            list.append(element('li', 'No account is linked yet.'));
+            list.append(element('li', 'No account is linked yet.', 'pid-item'));
         }
 
         fillUnlinked(find('pidLinkUser'));
@@ -392,21 +645,17 @@ export default function (view) {
 
     /** The token of this browser has just ended, so nothing here works any more. */
     function signedOut(isDone) {
-        const box = find('pidStore');
         const again = button('Sign in again', () => location.reload());
-        const row = element('div', undefined, 'pid-row');
-        row.append(again);
-        box.replaceChildren(element('div', isDone
+        fillNotice(find('pidStore'), 'warning', element('p', isDone
             ? 'Your link was removed and you are signed out everywhere.'
-            : 'Your link was removed, but not all of your sessions could be ended. When you are signed in again, see the warnings on this page.'), row);
-        box.className = 'pid-box pid-warning';
-        box.hidden = false;
+            : 'Your link was removed, but not all of your sessions could be ended. When you are signed in again, see the warnings on this page.'), again);
+        find('pidStore').hidden = false;
         find('pidMain').hidden = true;
+        find('pidSave').hidden = true;
         again.focus();
     }
 
-    function fillUnlinked(select) {
-        const chosen = select.value;
+    function fillUnlinked(select, chosen = select.value) {
         select.replaceChildren(option('', 'Choose an account'), ...data.users
             .filter(u => !u.isLinked && !same(u.id, data.settings.recoveryAdminId))
             .map(u => option(u.id, u.isDisabled ? `${u.name} (disabled)` : u.name)));
@@ -415,22 +664,25 @@ export default function (view) {
 
     function showScim() {
         const s = data.scim;
-        const lines = [s.isOn ? `On. The token was created ${when(s.tokenCreatedAt)}.` : 'Off. Create a token and enter it in Pocket ID.'];
+        const parts = [s.isOn
+            ? state('good', `On. The token was created ${when(s.tokenCreatedAt)}.`)
+            : state('todo', data.settings.publicUrl
+                ? 'Off. Create a token and enter it in Pocket ID.'
+                : 'Off. Save the settings on the Connection tab first. Then you can create a token here.')];
         if (s.isOn) {
-            lines.push(s.lastContactAt ? `Last contact from Pocket ID: ${when(s.lastContactAt)}.` : 'Pocket ID has not made contact yet.');
+            parts.push(s.lastContactAt ? state('good', `Last contact from Pocket ID: ${when(s.lastContactAt)}.`) : state('todo', 'Pocket ID has not made contact yet.'));
         }
 
-        const parts = lines.map(l => element('p', l));
         if (s.lastFailure) {
-            parts.push(element('p', `Last problem, ${when(s.lastFailureAt)}: ${scimProblems[s.lastFailure] ?? s.lastFailure}`, 'pid-box pid-warning'));
+            parts.push(notice('warning', `Last problem, ${when(s.lastFailureAt)}: ${scimProblems[s.lastFailure] ?? s.lastFailure}`));
         }
 
         if (s.lastRefusedAt) {
-            parts.push(element('p', `Somebody last came with a wrong or old token ${when(s.lastRefusedAt)}. If that was Pocket ID, enter the token there again.`, 'pid-box pid-warning'));
+            parts.push(notice('warning', `Somebody last came with a wrong or old token ${when(s.lastRefusedAt)}. If that was Pocket ID, enter the token there again.`));
         }
 
         if (s.isOn && !data.settings.scimGroupId) {
-            parts.push(element('p', 'No group is chosen, so syncing gives nobody access. After the first sync, choose the group below.', 'pid-box pid-bad'));
+            parts.push(notice('bad', 'No group is chosen, so syncing gives nobody access. After the first sync, choose the group below.'));
         }
 
         find('pidScimState').replaceChildren(...parts);
@@ -439,22 +691,13 @@ export default function (view) {
         find('pidScimRevoke').hidden = !s.isOn;
         const list = find('pidGroups');
         list.replaceChildren(...s.groups.map(g => {
-            const item = element('li', undefined, 'pid-box');
-            item.append(element('div', g.displayName), element('div', `Group ID: ${g.id}`, 'pid-help'));
-            if (g.isConfigured) {
-                item.classList.add('pid-good');
-                item.append(element('div', 'This is the chosen group.'));
-            } else {
-                const row = element('div', undefined, 'pid-row');
-                const use = button('Use this group', () => run(use, () => useGroup(g)), `Use the group ${g.displayName}`);
-                row.append(use);
-                item.append(row);
-            }
-
-            return item;
+            const use = button('Use this group', () => run(use, () => useGroup(g)), `Use the group ${g.displayName}`);
+            return box('li', 'pid-item',
+                box('div', 'pid-who', element('strong', g.displayName), element('div', `Group ID: ${g.id}`, 'pid-help')),
+                g.isConfigured ? state('good', 'This is the chosen group.') : use);
         }));
         if (!s.groups.length) {
-            list.append(element('li', 'None yet. They appear here after the first sync.'));
+            list.append(element('li', 'None yet. They appear here after the first sync.', 'pid-item'));
         }
     }
 
@@ -477,20 +720,14 @@ export default function (view) {
 
     function showWaiting() {
         const list = find('pidWaiting');
+        // What was chosen or typed for somebody who still waits stays.
+        const typed = new Map([...list.children].map(item => [item.dataset.subject, [...item.querySelectorAll('select, input')].map(i => i.value)]));
         list.replaceChildren(...data.waiting.map(w => {
             const name = w.username ?? w.subject;
-            const item = element('li', undefined, 'pid-box pid-warning');
-            item.append(
-                element('div', name),
-                element('div', w.reason === 'UsernameTaken'
-                    ? 'A Jellyfin account that is not linked has the same username. If it belongs to this person, link it. If not, create an account with another name.'
-                    : 'Jellyfin does not allow this username. Create an account with another name, or link one.'),
-                element('div', `Waiting since ${when(w.since)}. Pocket ID user ID: ${w.subject}`, 'pid-help'));
-
-            const link = element('div', undefined, 'pid-row');
             const select = element('select');
             select.setAttribute('aria-label', `Jellyfin account for ${name}`);
-            fillUnlinked(select);
+            const [account = '', username = ''] = typed.get(w.subject) ?? [];
+            fillUnlinked(select, account);
             const linkButton = button('Link this account', () => run(linkButton, async () => {
                 if (!select.value) {
                     throw new Problem('Choose the Jellyfin account first.');
@@ -498,13 +735,11 @@ export default function (view) {
 
                 return linkAccount(select.value, w.subject, name);
             }), `Link the chosen account to ${name}`);
-            link.append(select, linkButton);
-
-            const create = element('div', undefined, 'pid-row');
             const input = element('input');
             input.type = 'text';
             input.autocomplete = 'off';
             input.placeholder = 'Another username';
+            input.value = username;
             input.setAttribute('aria-label', `New Jellyfin username for ${name}`);
             const createButton = button('Create an account', () => run(createButton, async () => {
                 const username = input.value.trim();
@@ -516,20 +751,24 @@ export default function (view) {
                 await load();
                 return `The account ${username} was created for ${name}.`;
             }), `Create an account with this username for ${name}`);
-            create.append(input, createButton);
 
             const forget = button('Remove from this list', () => run(forget, async () => {
                 await call('POST', 'waiting/dismiss', { subject: w.subject });
                 await load();
                 return `${name} was removed from the list. They appear again if they try to sign in or at the next sync.`;
             }), `Remove ${name} from this list`);
-            const last = element('div', undefined, 'pid-row');
-            last.append(forget);
-            item.append(link, create, last);
+            const item = box('li', 'pid-item', box('div', 'pid-who',
+                box('div', 'pid-state', icon('warning'), element('strong', name)),
+                element('div', w.reason === 'UsernameTaken'
+                    ? 'A Jellyfin account that is not linked has the same username. If it belongs to this person, link it. If not, create an account with another name.'
+                    : 'Jellyfin does not allow this username. Create an account with another name, or link one.'),
+                element('div', `Waiting since ${when(w.since)}. Pocket ID user ID: ${w.subject}`, 'pid-help'),
+                box('div', 'pid-row', select, linkButton), box('div', 'pid-row', input, createButton), box('div', 'pid-row', forget)));
+            item.dataset.subject = w.subject;
             return item;
         }));
         if (!data.waiting.length) {
-            list.append(element('li', 'Nobody.'));
+            list.append(element('li', 'Nobody.', 'pid-item'));
         }
     }
 
@@ -548,44 +787,49 @@ export default function (view) {
     }
 
     function showLoginButton() {
-        const state = data.loginButton?.state;
+        const current = data.loginButton?.state;
         const text = {
             None: 'The login page has no button for Pocket ID. The plugin can add one to the login disclaimer under Dashboard, Branding. Text that is already there stays.',
             Current: 'The button is on the login page.',
             OldAddress: 'The button is on the login page, but it leads to another address than the public address in the settings.',
             Edited: 'Somebody changed the button in the login disclaimer by hand, so the plugin leaves it alone. To let the plugin manage it again, remove it under Dashboard, Branding.'
-        }[state] ?? 'Save the settings first.';
-        find('pidButtonState').replaceChildren(element('p', text, state === 'OldAddress' || state === 'Edited' ? 'pid-box pid-warning' : undefined));
-        find('pidButtonAdd').hidden = state !== 'None' && state !== 'OldAddress';
-        find('pidButtonAdd').textContent = state === 'OldAddress' ? 'Correct the address' : 'Add the button';
-        find('pidButtonRemove').hidden = state !== 'Current' && state !== 'OldAddress';
-        find('pidButtonByHand').hidden = !state;
+        }[current] ?? 'Save the settings first.';
+        find('pidButtonState').replaceChildren(current === 'OldAddress' || current === 'Edited' ? notice('warning', text)
+            : current === 'Current' ? state('good', text) : element('p', text));
+        find('pidButtonAdd').hidden = current !== 'None' && current !== 'OldAddress';
+        find('pidButtonAdd').textContent = current === 'OldAddress' ? 'Correct the address' : 'Add the button';
+        find('pidButtonRemove').hidden = current !== 'Current' && current !== 'OldAddress';
+        find('pidButtonByHand').hidden = !current;
         find('pidButtonHtml').textContent = data.loginButton?.html ?? '';
     }
 
-    function showPasswords() {
+    function showPasswords(keepsChanges) {
         const p = data.passwords;
+        const gone = p.selected.filter(id => !data.users.some(u => same(u.id, id))).map(id => ({ id, name: 'A deleted account', isLinked: true }));
+        const people = [...data.users.filter(u => !same(u.id, data.settings.recoveryAdminId)), ...gone];
+        const stored = [p.mode, people.filter(u => p.selected.some(id => same(id, u.id))).map(u => u.id)];
+        const [mode, selected] = keepsChanges && readPasswords() !== filledPasswords ? [chosenMode(), chosenPeople()] : stored;
+        filledPasswords = readPasswords(...stored);
         for (const radio of find('pidPasswords').querySelectorAll('[name=mode]')) {
-            radio.checked = radio.value === p.mode;
+            radio.checked = radio.value === mode;
         }
 
-        const people = data.users.filter(u => !same(u.id, data.settings.recoveryAdminId));
-        const gone = p.selected.filter(id => !data.users.some(u => same(u.id, id)));
-        find('pidSelectedList').replaceChildren(...[...people, ...gone.map(id => ({ id, name: 'A deleted account' }))].map(u => {
-            const label = element('label', undefined, 'pid-check');
-            const box = element('input');
-            box.type = 'checkbox';
-            box.value = u.id;
-            box.checked = p.selected.some(id => same(id, u.id));
+        find('pidSelectedList').replaceChildren(...people.map(u => {
+            const input = element('input');
+            input.type = 'checkbox';
+            input.value = u.id;
+            input.checked = selected.includes(u.id);
             const notes = [u.isAdministrator && 'administrator', !u.isLinked && 'not linked, so cannot sign in at all without a password'].filter(Boolean);
-            label.append(box, element('span', notes.length ? `${u.name} (${notes.join('; ')})` : u.name));
-            return label;
+            return box('label', 'pid-check', input, element('span', notes.length ? `${u.name} (${notes.join('; ')})` : u.name));
         }));
         showMode();
     }
 
     const chosenMode = () => find('pidPasswords').querySelector('[name=mode]:checked')?.value;
     const chosenPeople = () => [...find('pidSelectedList').querySelectorAll('input:checked')].map(i => i.value);
+
+    /** The setting as one text, to see whether it was changed. Without a value: what is chosen on the page. */
+    const readPasswords = (mode = chosenMode(), people = chosenPeople()) => mode === 'RefuseSelected' ? [mode, ...[...people].sort()].join() : mode;
 
     /** The people who could not sign in at all with what is chosen on the page. */
     function findLosers() {
@@ -599,23 +843,21 @@ export default function (view) {
     function showMode() {
         find('pidSelected').hidden = chosenMode() !== 'RefuseSelected';
         const losers = findLosers();
-        const box = find('pidLosers');
-        box.hidden = !losers.length;
-        box.replaceChildren(...losers.length
-            ? [element('p', 'These accounts are not linked. They will not be able to sign in at all, except on devices where they are signed in already:'), listOf(losers)]
-            : []);
+        find('pidLosers').hidden = !losers.length;
+        fillNotice(find('pidLosers'), 'warning',
+            element('p', 'These accounts are not linked. They will not be able to sign in at all, except on devices where they are signed in already:'), listOf(losers));
     }
 
     // What the forms and buttons do
 
     find('pidSettings').addEventListener('submit', event => {
         event.preventDefault();
-        run(event.submitter ?? find('pidSettings').querySelector('[type=submit]'), async () => {
+        run(find('pidSaveSettings'), async () => {
             const value = id => find(id).value.trim();
             const stored = data.settings;
             const issuerUrl = value('pidIssuerUrl');
             if (stored.issuerUrl && issuerUrl.replace(/\/+$/, '') !== stored.issuerUrl && !await ask('Change Pocket ID\'s address?', [
-                element('p', 'To the plugin this is another Pocket ID with other people. Everybody has to be linked again: remove each link on this page and link the account again. Until then they cannot sign in with Pocket ID.'),
+                element('p', 'To the plugin this is another Pocket ID with other people. Everybody has to be linked again: remove each link on the People tab and link the account again. Until then they cannot sign in with Pocket ID.'),
                 element('p', 'The SCIM token stops working and the groups are forgotten, so syncing has to be set up again.'),
                 element('p', `Linked accounts now: ${data.links.length}`)
             ], 'Change the address')) {
@@ -635,8 +877,9 @@ export default function (view) {
                 body.recoveryAdminId = find('pidRecoveryAdmin').value;
             }
 
+            showFieldProblems();
             await call('PUT', 'settings', body);
-            await load(true);
+            await load('settings');
             return 'The settings were saved.';
         });
     });
@@ -720,7 +963,7 @@ export default function (view) {
     find('pidPasswords').addEventListener('change', showMode);
     find('pidPasswords').addEventListener('submit', event => {
         event.preventDefault();
-        run(event.submitter ?? find('pidPasswords').querySelector('[type=submit]'), async () => {
+        run(find('pidSavePasswords'), async () => {
             const [mode, selected] = [chosenMode(), chosenPeople()];
             // Who is linked, or what keeps the recovery administrator out, may have changed since the page was opened.
             [data.users, data.warnings] = await Promise.all([call('GET', 'users'), call('GET', 'warnings')]);
@@ -730,16 +973,58 @@ export default function (view) {
                     ? [element('p', 'These accounts are not linked and will not be able to sign in at all:'), listOf(losers)]
                     : [element('p', 'Everybody concerned is linked and can sign in with Pocket ID.')],
                 element('p', `The recovery administrator ${data.settings.recoveryAdminId ? nameOf(data.settings.recoveryAdminId) : ''} can still use a password. Make sure that you know it.`),
-                ...data.warnings.filter(w => w.kind.startsWith('recoveryAdministrator')).map(w => element('p', warningText(w), 'pid-box pid-warning')),
+                ...data.warnings.filter(w => w.kind.startsWith('recoveryAdministrator')).map(w => notice('warning', warningText(w))),
                 element('p', 'Nobody is signed out by this.')
             ], 'Refuse passwords')) {
                 return null;
             }
 
             const answer = await call('PUT', 'passwords', { mode, selected });
-            await load();
+            await load('passwords');
             return answer.pending.length ? 'The setting was saved, but it has not reached every account yet. See the warnings.' : 'The setting was saved.';
         });
+    });
+
+    find('pidDiscard').addEventListener('click', event => run(event.currentTarget, async () => {
+        if (!await ask('Discard your changes?', [
+            element('p', `What you changed in ${tab} and did not save is lost. The stored settings stay as they are.`)
+        ], 'Discard')) {
+            return null;
+        }
+
+        if (tab === 'Connection') {
+            showSettings();
+        } else {
+            showPasswords();
+        }
+
+        showSaving();
+        // The button that was used is gone.
+        find(tab === 'Connection' ? 'pidSaveSettings' : 'pidSavePasswords').focus();
+        return 'Your changes were discarded.';
+    }));
+
+    for (const form of [find('pidSettings'), find('pidPasswords')]) {
+        form.addEventListener('input', showSaving);
+        form.addEventListener('change', showSaving);
+    }
+
+    for (const name of tabNames) {
+        find(`pidTab${name}`).addEventListener('click', () => openTab(name));
+    }
+
+    find('pidTabs').addEventListener('keydown', event => {
+        const at = tabNames.indexOf(tab);
+        const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabNames.length - 1 }[event.key];
+        // With another key they belong to the browser, such as Alt and an arrow to go back.
+        if (to === undefined || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+            return;
+        }
+
+        // Jellyfin moves the focus with the arrow keys too, on a TV, but not when this was called.
+        event.preventDefault();
+        openTab(tabNames.at(to % tabNames.length));
+        find(`pidTab${tab}`).focus();
     });
 
     for (const copy of view.querySelectorAll('[data-copy]')) {
@@ -761,7 +1046,10 @@ export default function (view) {
         });
     }
 
-    find('pidMessageClose').addEventListener('click', hush);
+    find('pidMessageClose').addEventListener('click', () => {
+        hush();
+        find(`pidTab${tab}`).focus({ preventScroll: true });
+    });
     find('pidDialogYes').addEventListener('click', () => closeDialog(true));
     find('pidDialogNo').addEventListener('click', () => closeDialog(false));
     find('pidDialog').addEventListener('close', () => closeDialog(false));
@@ -776,7 +1064,9 @@ export default function (view) {
         shown++;
         hush();
         find('pidTestResult').textContent = '';
-        load(true).catch(error => say(error instanceof Problem ? error.message : 'Something went wrong on this page. Load it again.', 'bad'));
+        find('pidLinkForm').reset();
+        find('pidWaiting').replaceChildren();
+        load('settings', 'passwords').catch(error => say(error instanceof Problem ? error.message : 'Something went wrong on this page. Load it again.', 'bad'));
     });
     view.addEventListener('viewhide', () => {
         shown++;

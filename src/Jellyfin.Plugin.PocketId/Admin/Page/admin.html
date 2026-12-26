@@ -8,216 +8,359 @@
 <!-- Jellyfin gives this file to anybody, without a login. It holds no data: admin.js asks for that as an administrator. -->
 <div id="pocketIdPage" data-role="page" class="page type-interior pluginConfigurationPage" data-title="Pocket ID" data-controller="__plugin/PocketId.js">
     <style>
-        #pocketIdPage .pid { max-width: 54em; padding: 0 1em 4em; line-height: 1.5; overflow-wrap: anywhere; }
-        #pocketIdPage .pid h2 { margin: 2em 0 .4em; scroll-margin-top: 4em; }
-        #pocketIdPage .pid h3 { margin: 1.4em 0 .3em; }
-        #pocketIdPage .pid p { margin: .5em 0; }
+        /* The colours are Jellyfin's own, so they follow the theme. The fallbacks are those of its dark theme. */
+        #pocketIdPage {
+            --pid-text: var(--jf-palette-text-primary, #fff); --pid-soft: var(--jf-palette-text-secondary, rgba(255, 255, 255, .7));
+            --pid-paper: var(--jf-palette-background-paper, #202020); --pid-page: var(--jf-palette-background-default, #101010);
+            --pid-line: var(--jf-palette-divider, rgba(128, 128, 128, .4)); --pid-hover: var(--jf-palette-action-hover, rgba(128, 128, 128, .15));
+            --pid-accent: #008fc2; --pid-warning: #b87f00; --pid-good: #2f9b50; --pid-bad: #d64545;
+        }
+        #pocketIdPage .pid { max-width: 60em; padding: 0 1em; line-height: 1.5; overflow-wrap: anywhere; }
         #pocketIdPage .pid [hidden] { display: none !important; }
-        #pocketIdPage .pid-field { margin: 1em 0; }
-        #pocketIdPage .pid-field > label { display: block; margin-bottom: .25em; font-weight: 600; }
+        #pocketIdPage .pid h2 { margin: 0 0 .25em; font-size: 1.25rem; font-weight: 600; color: var(--pid-text); scroll-margin-top: 4em; }
+        #pocketIdPage .pid p { margin: .5em 0; }
+        #pocketIdPage .pid ul { padding-left: 1.3em; margin: .4em 0; }
+        #pocketIdPage .pid strong { font-weight: 600; color: var(--pid-text); }
+        #pocketIdPage .pid section { margin: 0 0 2.5em; }
+        #pocketIdPage .pid button { min-height: 2.75em; margin: 0; }
+        #pocketIdPage .pid summary { padding: .6em 0; color: var(--pid-text); cursor: pointer; }
+        #pocketIdPage .pid pre { white-space: pre-wrap; padding: .8em; background: var(--pid-paper); border-radius: .25em; }
+        /* Jellyfin takes the outline away from its buttons, with !important. */
+        #pocketIdPage :focus-visible { outline: 3px solid var(--pid-accent) !important; outline-offset: 2px; }
+        #pocketIdPage .pid-help { font-size: .93em; }
+        #pocketIdPage .pid-intro { max-width: 46em; }
+        #pocketIdPage .pid-only-read { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        #pocketIdPage .pid-icon { flex: none; width: 1.25em; height: 1.25em; margin-top: .12em; fill: currentColor; fill-rule: evenodd; }
+        #pocketIdPage .pid-icon-good { color: var(--pid-good); }
+        #pocketIdPage .pid-icon-warning { color: var(--pid-warning); }
+        #pocketIdPage .pid-icon-bad { color: var(--pid-bad); }
+        #pocketIdPage .pid-icon-next { color: var(--pid-accent); }
+
+        /* Tabs */
+        #pocketIdPage .pid-tabs { display: flex; margin: 1.2em 0 1.5em; border-bottom: 1px solid var(--pid-line); overflow-x: auto; }
+        #pocketIdPage .pid-tabs button { display: flex; align-items: center; gap: .5em; padding: .5em 1.15em; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--pid-soft); font: inherit; cursor: pointer; white-space: nowrap; }
+        #pocketIdPage .pid-tabs button:hover, #pocketIdPage .pid-go:hover { background: var(--pid-hover); }
+        #pocketIdPage .pid-tabs button:focus-visible, #pocketIdPage .pid-go:focus-visible { outline-offset: -3px; }
+        #pocketIdPage .pid-tabs [aria-selected=true] { color: var(--pid-text); font-weight: 600; border-bottom-color: var(--jf-palette-primary-main, #00a4dc); }
+        #pocketIdPage .pid-marks { display: flex; gap: .3em; align-items: center; }
+        #pocketIdPage .pid-count { padding: 0 .5em; border-radius: 1em; background: #f0b429; color: #1c1400; font-size: .8em; font-weight: 700; line-height: 1.55; }
+        #pocketIdPage .pid-unsaved { padding: 0 .45em; border: 1px solid currentColor; border-radius: .25em; font-size: .75em; font-weight: 400; line-height: 1.5; }
+
+        /* Boxes and rows */
+        #pocketIdPage .pid-notice { display: flex; gap: .7em; align-items: flex-start; margin: .7em 0; padding: .8em 1em; border: 1px solid var(--pid-warning); border-radius: .3em; }
+        #pocketIdPage .pid-notice > div { flex: 1; min-width: 0; }
+        #pocketIdPage .pid-notice.pid-bad { border-color: var(--pid-bad); }
+        #pocketIdPage .pid-notice.pid-good { border-color: var(--pid-good); }
+        #pocketIdPage .pid-notice p:first-child { margin-top: 0; }
+        #pocketIdPage .pid-notice p:last-child { margin-bottom: 0; }
+        #pocketIdPage .pid ul.pid-warnings { margin: 0; padding: 0; list-style: none; border: 1px solid var(--pid-warning); border-radius: .3em; }
+        #pocketIdPage .pid-warnings li { display: flex; flex-wrap: wrap; gap: .4em .7em; align-items: flex-start; padding: .8em 1em; }
+        #pocketIdPage .pid-warnings li > div { flex: 1 1 14em; min-width: 0; }
+        #pocketIdPage .pid-warnings p { margin: .15em 0 0; }
+        #pocketIdPage .pid button.pid-link { min-height: 1.9em; padding: .1em 0; text-align: left; border: 0; background: none; color: var(--pid-text); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+        #pocketIdPage .pid .pid-rows { margin: .7em 0; padding: 0; list-style: none; background: var(--pid-paper); border-radius: .3em; }
+        #pocketIdPage .pid-rows > li + li, #pocketIdPage .pid-warnings li + li, #pocketIdPage .pid-field + .pid-field, #pocketIdPage .pid fieldset + fieldset { border-top: 1px solid var(--pid-line); }
+        #pocketIdPage .pid-item { display: flex; flex-wrap: wrap; gap: .6em 1em; align-items: center; justify-content: space-between; padding: .9em 1em; }
+        #pocketIdPage .pid-who { flex: 1 1 18em; min-width: 0; }
+        #pocketIdPage .pid-state { display: flex; gap: .4em; align-items: flex-start; }
+        #pocketIdPage .pid-state .pid-icon { width: 1.1em; height: 1.1em; margin-top: .2em; }
+        #pocketIdPage .pid-go { display: grid; grid-template-columns: 1.25em 18em 1fr 1em; gap: 0 .9em; align-items: start; width: 100%; padding: .8em 1em; border: 0; background: none; color: var(--pid-soft); font: inherit; text-align: left; cursor: pointer; }
+        #pocketIdPage .pid-value { color: var(--pid-text); }
+        #pocketIdPage .pid-value small { display: block; font-size: .9em; color: var(--pid-soft); }
+        #pocketIdPage .pid-icon-chevron { width: 1em; height: 1em; margin-top: .25em; }
+
+        /* Forms. Jellyfin makes them narrower than the rest of the page. */
+        #pocketIdPage .pid form { max-width: none; margin: 0; }
+        #pocketIdPage .pid .pid-panel { background: var(--pid-paper); border-radius: .3em; padding: .4em 1.2em; margin: .7em 0; }
+        #pocketIdPage .pid-field { display: grid; grid-template-columns: 13em 1fr; gap: .2em 1.5em; padding: 1em 0; }
+        #pocketIdPage .pid-field > label { padding-top: .6em; font-weight: 600; color: var(--pid-text); }
+        #pocketIdPage .pid-field > div { min-width: 0; }
         #pocketIdPage .pid input:not([type=checkbox]):not([type=radio]),
         #pocketIdPage .pid select {
-            box-sizing: border-box; width: 100%; max-width: 100%; min-height: 2.75em; padding: .5em .6em; margin: 0;
-            font: inherit; color: inherit; background: rgba(128, 128, 128, .16); border: 1px solid rgba(128, 128, 128, .7); border-radius: .25em;
+            box-sizing: border-box; width: 100%; max-width: 100%; min-height: 2.75em; padding: .5em .6em; margin: 0; scroll-margin-block: 6em;
+            font: inherit; color: var(--pid-text); background: var(--pid-page); border: 1px solid #808080; border-radius: .25em;
         }
         #pocketIdPage .pid select option { color: #000; background: #fff; }
-        #pocketIdPage .pid input[type=checkbox], #pocketIdPage .pid input[type=radio] { flex: none; width: 1.3em; height: 1.3em; margin: .1em .6em 0 0; }
-        #pocketIdPage .pid input[aria-invalid=true] { border-color: #c62828; border-width: 2px; }
-        /* Jellyfin takes the outline away from its buttons, with !important. */
-        #pocketIdPage .pid :focus-visible { outline: 3px solid #00a4dc !important; outline-offset: 2px; }
-        #pocketIdPage .pid-help { opacity: .85; font-size: .93em; }
-        #pocketIdPage .pid-error { font-weight: 600; }
+        #pocketIdPage .pid .pid-field input[aria-invalid=true], #pocketIdPage .pid .pid-field select[aria-invalid=true] { border: 2px solid var(--pid-bad); }
+        #pocketIdPage .pid-error { font-weight: 600; color: var(--pid-text); }
         #pocketIdPage .pid-error:not(:empty)::before { content: "Problem: "; }
         #pocketIdPage .pid-row { display: flex; flex-wrap: wrap; gap: .6em; align-items: center; margin: .6em 0; }
-        #pocketIdPage .pid-row > input, #pocketIdPage .pid-row > select { flex: 1 1 14em; width: auto; min-width: 0; }
-        #pocketIdPage .pid-check { display: flex; align-items: flex-start; padding: .45em 0; }
-        #pocketIdPage .pid button { min-height: 2.75em; margin: 0; }
-        #pocketIdPage .pid-box { margin: .6em 0; padding: .7em 1em; border: 1px solid rgba(128, 128, 128, .5); border-left: .35em solid rgba(128, 128, 128, .7); border-radius: .25em; }
-        #pocketIdPage .pid-warning { border-left-color: #e6a100; }
-        #pocketIdPage .pid-bad { border-left-color: #c62828; }
-        #pocketIdPage .pid-good { border-left-color: #2e7d32; }
-        #pocketIdPage .pid ul { padding-left: 1.3em; margin: .4em 0; }
-        #pocketIdPage .pid ul.pid-list { padding: 0; list-style: none; }
-        #pocketIdPage .pid pre { white-space: pre-wrap; padding: .7em; border: 1px solid rgba(128, 128, 128, .5); border-radius: .25em; }
-        #pocketIdPage .pid fieldset { margin: 1em 0; padding: 0; border: 0; min-width: 0; }
-        #pocketIdPage .pid legend { padding: 0; font-weight: 600; }
-        /* Jellyfin hides what flows over here. That would keep the message at the end of the page, out of sight. */
+        #pocketIdPage .pid .pid-row > input, #pocketIdPage .pid .pid-row > select { flex: 1 1 12em; width: auto; min-width: 0; }
+        #pocketIdPage .pid-copy { flex-wrap: nowrap; margin: 0; }
+        #pocketIdPage .pid .pid-copy > input { flex-basis: 0; }
+        #pocketIdPage .pid-copy button { min-width: 6em; }
+        #pocketIdPage .pid fieldset { margin: 0; padding: .6em 0; border: 0; min-width: 0; }
+        #pocketIdPage .pid legend { padding: .5em 0 .2em; font-weight: 600; color: var(--pid-text); }
+        #pocketIdPage .pid-check { display: flex; align-items: flex-start; gap: .7em; padding: .6em 0; cursor: pointer; }
+        #pocketIdPage .pid-check input { flex: none; width: 1.3em; height: 1.3em; margin: .1em 0 0; accent-color: var(--jf-palette-primary-main, #00a4dc); }
+
+        /* The bottom of the page: what happened, and saving. It stays in sight. */
+        /* Jellyfin hides what flows over here. That would keep it at the end of the page. */
         #pocketIdPage > [data-role=content] { overflow: visible; }
-        #pocketIdPage #pidMessage { position: sticky; bottom: 1em; z-index: 1; display: flex; gap: 1em; align-items: center; justify-content: space-between; color: #fff; background: #202020; border-color: #888; }
-        #pocketIdPage #pidMessage.pid-empty { border: 0; padding: 0; margin: 0; }
-        #pocketIdPage #pidMessage.pid-empty button { display: none; }
-        #pocketIdPage #pidMessage.pid-warning { border-left-color: #e6a100; }
-        #pocketIdPage #pidMessage.pid-bad { border-left-color: #ff6b6b; }
-        #pocketIdPage #pidMessage.pid-good { border-left-color: #66bb6a; }
-        #pocketIdPage #pidMessage button { flex: none; color: #fff; background: #444; }
-        #pocketIdPage dialog { box-sizing: border-box; width: 34em; max-width: calc(100vw - 2em); max-height: calc(100vh - 2em); overflow: auto; padding: 1.2em; font: inherit; line-height: 1.5; overflow-wrap: anywhere; color: #fff; background: #202020; border: 1px solid #888; border-radius: .4em; }
+        #pocketIdPage .pid-dock { position: sticky; bottom: 0; z-index: 2; margin: 0 -1em; padding: 0 1em; background: var(--pid-page); }
+        #pocketIdPage .pid-message { display: flex; gap: .7em; align-items: center; padding: .7em 0; border-top: 1px solid var(--pid-line); color: var(--pid-text); }
+        #pocketIdPage .pid-message > [role=status] { flex: 1; min-width: 0; }
+        #pocketIdPage .pid-message.pid-empty { padding: 0; border: 0; outline: 0 !important; }
+        #pocketIdPage .pid-message.pid-empty button { display: none; }
+        #pocketIdPage .pid-save { display: flex; flex-wrap: wrap; gap: .5em .8em; align-items: center; padding: .7em 0; border-top: 1px solid var(--pid-line); }
+        #pocketIdPage .pid-save > [role=status] { flex: 1 1 12em; }
+        #pocketIdPage .pid .pid-save > .pid-row { margin: 0; }
+        #pocketIdPage .pid-save.pid-dirty > [role=status] { color: var(--pid-text); font-weight: 600; }
+
+        #pocketIdPage dialog { box-sizing: border-box; width: 34em; max-width: calc(100vw - 2em); max-height: calc(100vh - 2em); overflow: auto; padding: 1.4em; font: inherit; line-height: 1.5; overflow-wrap: anywhere; color: var(--pid-text); background: var(--pid-paper); border: 1px solid #808080; border-radius: .4em; }
         #pocketIdPage dialog::backdrop { background: rgba(0, 0, 0, .6); }
-        #pocketIdPage dialog h2 { margin: 0 0 .5em; }
-        #pocketIdPage dialog #pidDialogNo { color: #fff; background: #444; }
-        #pocketIdPage dialog :focus-visible { outline: 3px solid #fff !important; outline-offset: 2px; }
+        #pocketIdPage dialog h2 { margin: 0 0 .5em; font-size: 1.25rem; font-weight: 600; }
+        /* It has the focus at first. Jellyfin would give it the colour of the other one. */
+        #pocketIdPage dialog #pidDialogNo { color: var(--pid-text); background: var(--jf-palette-Button-inheritContainedBg, #424242); }
+        #pocketIdPage dialog .pid-row { justify-content: flex-end; margin: 1.2em 0 0; }
+
+        @media (max-width: 43em) {
+            /* Five tabs fit side by side when the marks are above the names. */
+            #pocketIdPage .pid-tabs { margin-inline: -.6em; }
+            #pocketIdPage .pid-tabs button { flex: 1 1 auto; flex-direction: column-reverse; justify-content: flex-start; gap: .1em; padding: .4em .35em; font-size: .78rem; min-height: 3.6em; }
+            #pocketIdPage .pid-marks { flex-wrap: wrap; justify-content: center; min-height: 1.5em; }
+            #pocketIdPage .pid-unsaved { padding: 0 .25em; font-size: .85em; }
+            #pocketIdPage .pid-field { grid-template-columns: minmax(0, 1fr); gap: .3em; }
+            #pocketIdPage .pid-field > label { padding-top: 0; }
+            #pocketIdPage .pid-panel { padding-inline: 1em; }
+            #pocketIdPage .pid-go { grid-template-columns: 1.25em 1fr 1em; }
+            #pocketIdPage .pid-go .pid-value { grid-column: 2; grid-row: 2; }
+            #pocketIdPage .pid-go .pid-icon-chevron { grid-column: 3; grid-row: 1; }
+            #pocketIdPage .pid-save.pid-dirty > [role=status] { flex-basis: 100%; }
+        }
     </style>
+    <!-- The script copies the icons from here. -->
+    <template id="pidIcons">
+        <svg class="pid-icon pid-icon-good" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm-1.4 14.4l-4.2-4.2 1.5-1.5 2.7 2.7 5.6-5.6 1.5 1.5z"/></svg>
+        <svg class="pid-icon pid-icon-warning" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L1 21.5h22zM11 9.5h2v6h-2zm0 7.5h2v2h-2z"/></svg>
+        <svg class="pid-icon pid-icon-bad" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zm3 4.5v7h2v-7zm0 8.8v2.2h2v-2.2z"/></svg>
+        <svg class="pid-icon pid-icon-todo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 2a8 8 0 110 16 8 8 0 010-16z"/></svg>
+        <svg class="pid-icon pid-icon-next" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 2a8 8 0 110 16 8 8 0 010-16zm-2 3.5v9l6-4.5z"/></svg>
+        <svg class="pid-icon pid-icon-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5L7 6.5l5.5 5.5L7 17.5 8.5 19l7-7z"/></svg>
+    </template>
     <div data-role="content">
         <div class="content-primary pid">
             <h1>Pocket ID</h1>
-            <p class="pid-help">Unofficial plugin. People in one Pocket ID group get a Jellyfin account and sign in with Pocket ID. The guides are in the <code>docs</code> folder of the plugin's repository.</p>
+            <p class="pid-help pid-intro">Unofficial plugin. People in one Pocket ID group get a Jellyfin account and sign in with Pocket ID. The guides are in the <code>docs</code> folder of the plugin's repository.</p>
 
-            <div id="pidStore" class="pid-box pid-bad" role="alert" hidden></div>
+            <div id="pidStore" role="alert" hidden></div>
 
             <div id="pidMain" hidden>
-                <section aria-labelledby="pidWarningsTitle">
-                    <h2 id="pidWarningsTitle">Needs your attention</h2>
-                    <ul id="pidWarnings" class="pid-list"></ul>
+                <div id="pidTabs" class="pid-tabs" role="tablist" aria-label="Pocket ID settings">
+                    <button id="pidTabOverview" type="button" role="tab" aria-controls="pidPanelOverview" aria-selected="true"><span>Overview</span><span class="pid-marks"></span></button>
+                    <button id="pidTabConnection" type="button" role="tab" aria-controls="pidPanelConnection" aria-selected="false" tabindex="-1"><span>Connection</span><span class="pid-marks"></span></button>
+                    <button id="pidTabPeople" type="button" role="tab" aria-controls="pidPanelPeople" aria-selected="false" tabindex="-1"><span>People</span><span class="pid-marks"></span></button>
+                    <button id="pidTabSync" type="button" role="tab" aria-controls="pidPanelSync" aria-selected="false" tabindex="-1"><span>Sync</span><span class="pid-marks"></span></button>
+                    <button id="pidTabPasswords" type="button" role="tab" aria-controls="pidPanelPasswords" aria-selected="false" tabindex="-1"><span>Passwords</span><span class="pid-marks"></span></button>
+                </div>
+
+                <!-- Above every tab, so that a warning is never out of sight. -->
+                <section id="pidAttention" aria-labelledby="pidAttentionTitle">
+                    <h2 id="pidAttentionTitle" tabindex="-1">Needs your attention</h2>
+                    <div id="pidAttentionList"></div>
                 </section>
 
-                <section aria-labelledby="pidSettingsTitle">
-                    <h2 id="pidSettingsTitle">1. Settings</h2>
-                    <form id="pidSettings" novalidate>
-                        <div class="pid-field">
-                            <label for="pidPublicUrl">Jellyfin's public address</label>
-                            <input id="pidPublicUrl" name="publicUrl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidPublicUrlHelp pidPublicUrlError">
-                            <div id="pidPublicUrlHelp" class="pid-help">What people type to open Jellyfin, for example https://jellyfin.example.com</div>
-                            <div id="pidPublicUrlError" class="pid-error"></div>
-                        </div>
-                        <div class="pid-field">
-                            <label for="pidIssuerUrl">Pocket ID's address</label>
-                            <input id="pidIssuerUrl" name="issuerUrl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidIssuerUrlHelp pidIssuerUrlError">
-                            <div id="pidIssuerUrlHelp" class="pid-help">For example https://id.example.com. Changing it later means that everybody has to be linked again.</div>
-                            <div id="pidIssuerUrlError" class="pid-error"></div>
-                            <div class="pid-row">
-                                <button id="pidTest" type="button" class="raised emby-button">Test the connection</button>
-                                <span id="pidTestResult" role="status"></span>
+                <div id="pidPanelOverview" role="tabpanel" aria-labelledby="pidTabOverview">
+                    <section id="pidStatusSection" aria-labelledby="pidStatusTitle">
+                        <h2 id="pidStatusTitle">Status</h2>
+                        <ul id="pidStatus" class="pid-rows"></ul>
+                    </section>
+                    <section id="pidSetup"></section>
+                </div>
+
+                <div id="pidPanelConnection" role="tabpanel" aria-labelledby="pidTabConnection" hidden>
+                    <section aria-labelledby="pidSettingsTitle">
+                        <h2 id="pidSettingsTitle" tabindex="-1">Settings</h2>
+                        <form id="pidSettings" class="pid-panel" novalidate>
+                            <div class="pid-field">
+                                <label for="pidPublicUrl">Jellyfin's public address</label>
+                                <div>
+                                    <input id="pidPublicUrl" name="publicUrl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidPublicUrlHelp pidPublicUrlError">
+                                    <div id="pidPublicUrlHelp" class="pid-help">What people type to open Jellyfin, for example https://jellyfin.example.com</div>
+                                    <div id="pidPublicUrlError" class="pid-error"></div>
+                                </div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidIssuerUrl">Pocket ID's address</label>
+                                <div>
+                                    <input id="pidIssuerUrl" name="issuerUrl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidIssuerUrlHelp pidIssuerUrlError">
+                                    <div id="pidIssuerUrlHelp" class="pid-help">For example https://id.example.com. Changing it later means that everybody has to be linked again.</div>
+                                    <div id="pidIssuerUrlError" class="pid-error"></div>
+                                    <div class="pid-row">
+                                        <button id="pidTest" type="button" class="raised emby-button">Test the connection</button>
+                                        <span id="pidTestResult" role="status"></span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidClientId">Client ID</label>
+                                <div>
+                                    <input id="pidClientId" name="clientId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidClientIdError">
+                                    <div id="pidClientIdError" class="pid-error"></div>
+                                </div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidClientSecret">Client secret</label>
+                                <div>
+                                    <input id="pidClientSecret" name="clientSecret" type="password" autocomplete="new-password" aria-describedby="pidClientSecretHelp pidClientSecretError">
+                                    <div id="pidClientSecretHelp" class="pid-help"></div>
+                                    <div id="pidClientSecretError" class="pid-error"></div>
+                                </div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidGroupName">Group name</label>
+                                <div>
+                                    <input id="pidGroupName" name="groupName" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidGroupNameHelp pidGroupNameError">
+                                    <div id="pidGroupNameHelp" class="pid-help">The "Name" of the group in Pocket ID, not its "Friendly name". Only people in this group can sign in.</div>
+                                    <div id="pidGroupNameError" class="pid-error"></div>
+                                </div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidScimGroupId">Group ID</label>
+                                <div>
+                                    <input id="pidScimGroupId" name="scimGroupId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidScimGroupIdHelp pidScimGroupIdError">
+                                    <div id="pidScimGroupIdHelp" class="pid-help">Leave it empty at first. After the first sync you can choose the group on the Sync tab. While it is empty, syncing gives nobody access.</div>
+                                    <div id="pidScimGroupIdError" class="pid-error"></div>
+                                </div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidRecoveryAdmin">Recovery administrator</label>
+                                <div>
+                                    <select id="pidRecoveryAdmin" name="recoveryAdminId" aria-describedby="pidRecoveryAdminHelp pidRecoveryAdminIdError"></select>
+                                    <div id="pidRecoveryAdminHelp" class="pid-help">Your way in when Pocket ID does not work. An enabled Jellyfin administrator with a password and without a link. Give it a long random password. You can choose another one later, but not remove it.</div>
+                                    <div id="pidRecoveryAdminIdError" class="pid-error"></div>
+                                </div>
+                            </div>
+                        </form>
+                    </section>
+
+                    <section aria-labelledby="pidAddressesTitle">
+                        <h2 id="pidAddressesTitle" tabindex="-1">Addresses for Pocket ID</h2>
+                        <p id="pidNoAddresses">Save the settings first. The addresses are made from Jellyfin's public address.</p>
+                        <div id="pidAddresses" hidden>
+                            <p>Copy them into the client in Pocket ID.</p>
+                            <div class="pid-panel">
+                                <div class="pid-field">
+                                    <label for="pidCallback">Callback URL</label>
+                                    <div class="pid-row pid-copy"><input id="pidCallback" type="text" readonly><button type="button" class="raised emby-button" data-copy="pidCallback" aria-label="Copy the callback URL">Copy</button></div>
+                                </div>
+                                <div class="pid-field">
+                                    <label for="pidLogout">Back-channel logout URL</label>
+                                    <div class="pid-row pid-copy"><input id="pidLogout" type="text" readonly><button type="button" class="raised emby-button" data-copy="pidLogout" aria-label="Copy the back-channel logout URL">Copy</button></div>
+                                </div>
+                                <div class="pid-field">
+                                    <label for="pidEndpoint">SCIM endpoint</label>
+                                    <div class="pid-row pid-copy"><input id="pidEndpoint" type="text" readonly><button type="button" class="raised emby-button" data-copy="pidEndpoint" aria-label="Copy the SCIM endpoint">Copy</button></div>
+                                </div>
                             </div>
                         </div>
-                        <div class="pid-field">
-                            <label for="pidClientId">Client ID</label>
-                            <input id="pidClientId" name="clientId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidClientIdError">
-                            <div id="pidClientIdError" class="pid-error"></div>
-                        </div>
-                        <div class="pid-field">
-                            <label for="pidClientSecret">Client secret</label>
-                            <input id="pidClientSecret" name="clientSecret" type="password" autocomplete="new-password" aria-describedby="pidClientSecretHelp pidClientSecretError">
-                            <div id="pidClientSecretHelp" class="pid-help"></div>
-                            <div id="pidClientSecretError" class="pid-error"></div>
-                        </div>
-                        <div class="pid-field">
-                            <label for="pidGroupName">Group name</label>
-                            <input id="pidGroupName" name="groupName" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidGroupNameHelp pidGroupNameError">
-                            <div id="pidGroupNameHelp" class="pid-help">The "Name" of the group in Pocket ID, not its "Friendly name". Only people in this group can sign in.</div>
-                            <div id="pidGroupNameError" class="pid-error"></div>
-                        </div>
-                        <div class="pid-field">
-                            <label for="pidScimGroupId">Group ID</label>
-                            <input id="pidScimGroupId" name="scimGroupId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidScimGroupIdHelp pidScimGroupIdError">
-                            <div id="pidScimGroupIdHelp" class="pid-help">Leave it empty at first. After the first sync you can choose the group under "Sync from Pocket ID". While it is empty, syncing gives nobody access.</div>
-                            <div id="pidScimGroupIdError" class="pid-error"></div>
-                        </div>
-                        <div class="pid-field">
-                            <label for="pidRecoveryAdmin">Recovery administrator</label>
-                            <select id="pidRecoveryAdmin" name="recoveryAdminId" aria-describedby="pidRecoveryAdminHelp pidRecoveryAdminIdError"></select>
-                            <div id="pidRecoveryAdminHelp" class="pid-help">Your way in when Pocket ID does not work. An enabled Jellyfin administrator with a password and without a link. Give it a long random password. You can choose another one later, but not remove it.</div>
-                            <div id="pidRecoveryAdminIdError" class="pid-error"></div>
-                        </div>
-                        <button type="submit" class="raised button-submit emby-button">Save settings</button>
-                    </form>
-                </section>
+                    </section>
 
-                <section aria-labelledby="pidAddressesTitle">
-                    <h2 id="pidAddressesTitle">2. Addresses for Pocket ID</h2>
-                    <p id="pidNoAddresses">Save the settings first. The addresses are made from Jellyfin's public address.</p>
-                    <div id="pidAddresses" hidden>
-                        <p>Copy them into the client in Pocket ID.</p>
-                        <div class="pid-field">
-                            <label for="pidCallback">Callback URL</label>
-                            <div class="pid-row"><input id="pidCallback" type="text" readonly><button type="button" class="raised emby-button" data-copy="pidCallback" aria-label="Copy the callback URL">Copy</button></div>
+                    <section aria-labelledby="pidButtonTitle">
+                        <h2 id="pidButtonTitle" tabindex="-1">Button on the login page</h2>
+                        <div id="pidButtonState"></div>
+                        <div class="pid-row">
+                            <button id="pidButtonAdd" type="button" class="raised emby-button"></button>
+                            <button id="pidButtonRemove" type="button" class="raised emby-button">Remove the button</button>
                         </div>
-                        <div class="pid-field">
-                            <label for="pidLogout">Back-channel logout URL</label>
-                            <div class="pid-row"><input id="pidLogout" type="text" readonly><button type="button" class="raised emby-button" data-copy="pidLogout" aria-label="Copy the back-channel logout URL">Copy</button></div>
+                        <details id="pidButtonByHand">
+                            <summary>Add it by hand instead</summary>
+                            <p>Put this line first in Dashboard, Branding, Login disclaimer, with an empty line after it:</p>
+                            <pre id="pidButtonHtml" tabindex="0"></pre>
+                        </details>
+                    </section>
+                </div>
+
+                <div id="pidPanelPeople" role="tabpanel" aria-labelledby="pidTabPeople" hidden>
+                    <section aria-labelledby="pidWaitingTitle">
+                        <h2 id="pidWaitingTitle" tabindex="-1">People waiting for you</h2>
+                        <ul id="pidWaiting" class="pid-rows"></ul>
+                    </section>
+
+                    <section aria-labelledby="pidLinksTitle">
+                        <h2 id="pidLinksTitle" tabindex="-1">Linked accounts</h2>
+                        <ul id="pidLinks" class="pid-rows"></ul>
+                    </section>
+
+                    <section aria-labelledby="pidLinkTitle">
+                        <h2 id="pidLinkTitle" tabindex="-1">Link an account</h2>
+                        <p class="pid-intro">Link the accounts that people already have <strong>before</strong> you turn on syncing. Otherwise somebody whose username is already used here has to wait for you.</p>
+                        <form id="pidLinkForm" class="pid-panel" novalidate>
+                            <div class="pid-field">
+                                <label for="pidLinkUser">Jellyfin account</label>
+                                <div><select id="pidLinkUser"></select></div>
+                            </div>
+                            <div class="pid-field">
+                                <label for="pidLinkSubject">Pocket ID user ID</label>
+                                <div>
+                                    <input id="pidLinkSubject" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidLinkSubjectHelp">
+                                    <div id="pidLinkSubjectHelp" class="pid-help">In Pocket ID, open the user under Users. The ID is the last part of the page's address.</div>
+                                    <div class="pid-row"><button type="submit" class="raised emby-button">Link</button></div>
+                                </div>
+                            </div>
+                        </form>
+                    </section>
+                </div>
+
+                <div id="pidPanelSync" role="tabpanel" aria-labelledby="pidTabSync" hidden>
+                    <section aria-labelledby="pidScimTitle">
+                        <h2 id="pidScimTitle" tabindex="-1">Sync from Pocket ID (SCIM)</h2>
+                        <p class="pid-intro">This is a required part of the setup. Without it, somebody who is removed from the group can keep using Jellyfin.</p>
+                        <div id="pidScimState"></div>
+                        <div class="pid-row">
+                            <button id="pidScimCreate" type="button" class="raised emby-button"></button>
+                            <button id="pidScimRevoke" type="button" class="raised emby-button">Revoke the token</button>
                         </div>
-                        <div class="pid-field">
-                            <label for="pidEndpoint">SCIM endpoint</label>
-                            <div class="pid-row"><input id="pidEndpoint" type="text" readonly><button type="button" class="raised emby-button" data-copy="pidEndpoint" aria-label="Copy the SCIM endpoint">Copy</button></div>
+                        <div id="pidTokenBox" class="pid-notice" hidden>
+                            <div>
+                                <label for="pidToken">SCIM token. It is shown only now: copy it into Pocket ID.</label>
+                                <div class="pid-row pid-copy"><input id="pidToken" type="text" readonly autocomplete="off"><button type="button" class="raised emby-button" data-copy="pidToken" aria-label="Copy the SCIM token">Copy</button></div>
+                            </div>
                         </div>
-                    </div>
-                </section>
+                    </section>
 
-                <section aria-labelledby="pidLinksTitle">
-                    <h2 id="pidLinksTitle">3. Linked accounts</h2>
-                    <p>Link the accounts that people already have <strong>before</strong> you turn on syncing. Otherwise somebody whose username is already used here has to wait for you.</p>
-                    <ul id="pidLinks" class="pid-list"></ul>
-                    <h3>Link an account</h3>
-                    <form id="pidLinkForm" novalidate>
-                        <div class="pid-field">
-                            <label for="pidLinkUser">Jellyfin account</label>
-                            <select id="pidLinkUser"></select>
-                        </div>
-                        <div class="pid-field">
-                            <label for="pidLinkSubject">Pocket ID user ID</label>
-                            <input id="pidLinkSubject" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pidLinkSubjectHelp">
-                            <div id="pidLinkSubjectHelp" class="pid-help">In Pocket ID, open the user under Users. The ID is the last part of the page's address.</div>
-                        </div>
-                        <button type="submit" class="raised emby-button">Link</button>
-                    </form>
-                </section>
+                    <section aria-labelledby="pidGroupsTitle">
+                        <h2 id="pidGroupsTitle" tabindex="-1">Groups that Pocket ID has sent</h2>
+                        <ul id="pidGroups" class="pid-rows"></ul>
+                    </section>
+                </div>
 
-                <section aria-labelledby="pidScimTitle">
-                    <h2 id="pidScimTitle">4. Sync from Pocket ID (SCIM)</h2>
-                    <p>This is a required part of the setup. Without it, somebody who is removed from the group can keep using Jellyfin.</p>
-                    <div id="pidScimState"></div>
-                    <div class="pid-row">
-                        <button id="pidScimCreate" type="button" class="raised emby-button"></button>
-                        <button id="pidScimRevoke" type="button" class="raised emby-button">Revoke the token</button>
-                    </div>
-                    <div id="pidTokenBox" class="pid-box pid-warning" hidden>
-                        <label for="pidToken">SCIM token. It is shown only now: copy it into Pocket ID.</label>
-                        <div class="pid-row"><input id="pidToken" type="text" readonly autocomplete="off"><button type="button" class="raised emby-button" data-copy="pidToken" aria-label="Copy the SCIM token">Copy</button></div>
-                    </div>
-                    <h3>Groups that Pocket ID has sent</h3>
-                    <ul id="pidGroups" class="pid-list"></ul>
-                </section>
-
-                <section aria-labelledby="pidWaitingTitle">
-                    <h2 id="pidWaitingTitle">5. People waiting for you</h2>
-                    <ul id="pidWaiting" class="pid-list"></ul>
-                </section>
-
-                <section aria-labelledby="pidButtonTitle">
-                    <h2 id="pidButtonTitle">6. Button on the login page</h2>
-                    <div id="pidButtonState"></div>
-                    <div class="pid-row">
-                        <button id="pidButtonAdd" type="button" class="raised emby-button"></button>
-                        <button id="pidButtonRemove" type="button" class="raised emby-button">Remove the button</button>
-                    </div>
-                    <details id="pidButtonByHand">
-                        <summary>Add it by hand instead</summary>
-                        <p>Put this line first in Dashboard, Branding, Login disclaimer, with an empty line after it:</p>
-                        <pre id="pidButtonHtml" tabindex="0"></pre>
-                    </details>
-                </section>
-
-                <section aria-labelledby="pidPasswordsTitle">
-                    <h2 id="pidPasswordsTitle">7. Jellyfin passwords</h2>
-                    <p>Do this last, when signing in with Pocket ID works. Changing it signs nobody out: sessions that are open stay open. The recovery administrator can always use a password.</p>
-                    <form id="pidPasswords">
-                        <fieldset>
-                            <legend>Who can sign in with a Jellyfin password?</legend>
-                            <label class="pid-check"><input type="radio" name="mode" value="Allow"><span>Everybody</span></label>
-                            <label class="pid-check"><input type="radio" name="mode" value="RefuseSelected"><span>Everybody except the people I choose</span></label>
-                            <label class="pid-check"><input type="radio" name="mode" value="RefuseEveryone"><span>Only the recovery administrator</span></label>
-                        </fieldset>
-                        <fieldset id="pidSelected" hidden>
-                            <legend>Refuse the password of</legend>
-                            <div id="pidSelectedList"></div>
-                        </fieldset>
-                        <div id="pidLosers" class="pid-box pid-warning" hidden></div>
-                        <button type="submit" class="raised button-submit emby-button">Save passwords setting</button>
-                    </form>
-                </section>
+                <div id="pidPanelPasswords" role="tabpanel" aria-labelledby="pidTabPasswords" hidden>
+                    <section aria-labelledby="pidPasswordsTitle">
+                        <h2 id="pidPasswordsTitle" tabindex="-1">Jellyfin passwords</h2>
+                        <p class="pid-intro">Do this last, when signing in with Pocket ID works. Changing it signs nobody out: sessions that are open stay open. The recovery administrator can always use a password.</p>
+                        <form id="pidPasswords">
+                            <div class="pid-panel">
+                                <fieldset>
+                                    <legend>Who can sign in with a Jellyfin password?</legend>
+                                    <label class="pid-check"><input type="radio" name="mode" value="Allow"><span>Everybody</span></label>
+                                    <label class="pid-check"><input type="radio" name="mode" value="RefuseSelected"><span>Everybody except the people I choose</span></label>
+                                    <label class="pid-check"><input type="radio" name="mode" value="RefuseEveryone"><span>Only the recovery administrator</span></label>
+                                </fieldset>
+                                <fieldset id="pidSelected" hidden>
+                                    <legend>Refuse the password of</legend>
+                                    <div id="pidSelectedList"></div>
+                                </fieldset>
+                            </div>
+                            <div id="pidLosers" hidden></div>
+                        </form>
+                    </section>
+                </div>
             </div>
 
-            <div id="pidMessage" class="pid-box pid-empty" tabindex="-1">
-                <span id="pidMessageText" role="status"></span>
-                <button id="pidMessageClose" type="button" class="raised emby-button">Close</button>
+            <div class="pid-dock">
+                <div id="pidMessage" class="pid-message pid-empty" tabindex="-1">
+                    <span id="pidMessageIcon"></span>
+                    <span id="pidMessageText" role="status"></span>
+                    <button id="pidMessageClose" type="button" class="raised emby-button">Close</button>
+                </div>
+                <div id="pidSave" class="pid-save" hidden>
+                    <span id="pidSaveText" role="status"></span>
+                    <span id="pidSaveGo" class="pid-row"></span>
+                    <button id="pidDiscard" type="button" class="raised emby-button">Discard</button>
+                    <button id="pidSaveSettings" type="submit" form="pidSettings" class="raised button-submit emby-button">Save settings</button>
+                    <button id="pidSavePasswords" type="submit" form="pidPasswords" class="raised button-submit emby-button">Save passwords setting</button>
+                </div>
             </div>
         </div>
     </div>

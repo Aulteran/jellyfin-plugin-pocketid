@@ -13,7 +13,7 @@ New sign-ins need a password:
 - Everybody else can if passwords are allowed. Accounts that the plugin created have a random password that
   nobody knows. As the recovery administrator, set one for whoever needs it: Dashboard, **Users**, the person,
   **Password**.
-- If you turned passwords off, turn them on again first: Dashboard, **Pocket ID**, **Jellyfin passwords**,
+- If you turned passwords off, turn them on again first: Dashboard, **Pocket ID**, **Passwords**,
   **Everybody**. A password that you set while it is refused works only after that.
 
 When Pocket ID is back, turn passwords off again if you like, and click **Sync now** on the client's **SCIM**
@@ -44,8 +44,8 @@ account out on the day you need it. The plugin lets you keep these settings, so 
 
 | They see | Meaning |
 |---|---|
-| "An administrator has to help" | The username is taken by an account that is not linked. Open **People waiting for you** on the plugin's page |
-| The same, when they link their own account | The account has no Jellyfin password that can be used. Link it yourself, under **Linked accounts** |
+| "An administrator has to help" | The username is taken by an account that is not linked. See **People waiting for you** on the plugin's **People** tab |
+| The same, when they link their own account | The account has no Jellyfin password that can be used. Link it yourself, on the plugin's **People** tab |
 | "Account disabled" | Somebody disabled the account in Jellyfin, or Jellyfin did after too many wrong passwords. The plugin does not undo that. Enable it on the user's page |
 | "No access" | They are not in the group in Pocket ID |
 

@@ -49,7 +49,7 @@ If you use a copy, change this **before** anybody uses the test server:
 - **Make its own client in Pocket ID.** The copy has the main server's client, addresses and secrets. Follow
   [Setting it up](SETUP.md), steps 2 to 4 and 6, for a second client, such as `Jellyfin test`, with the same group. Enter the test server's own
   address, the new client's ID and secret, and make a **new SCIM token** on the test server. The people stay linked, because Pocket ID's address is the same.
-- **Correct the button on the login page.** It still leads to the **main** server, so you would test the wrong one without noticing. On the plugin's page, under **Button on the login page**,
+- **Correct the button on the login page.** It still leads to the **main** server, so you would test the wrong one without noticing. On the plugin's **Connection** tab, under **Button on the login page**,
   click **Correct the address**. After signing in, look at the address in the browser: it must be the test server's.
 
 In Pocket ID, add a person only for testing to the group. In the checks below you take access away from this person. The main server hears of it too,
@@ -152,7 +152,7 @@ Then do what is [checked by hand](TESTING.md#checked-by-hand) in a browser.
 | Check | How |
 |---|---|
 | The plugin is active | Dashboard, **Plugins**: active, with the same version as before. In the menu there is **Pocket ID** |
-| Nothing new to deal with | On the plugin's page, **Needs your attention** says the same as before. If it says that this Jellyfin is newer than the plugin was tested with, go back to step 3 |
+| Nothing new to deal with | On the plugin's **Overview** tab, **Needs your attention** says the same as before. If it says that this Jellyfin is newer than the plugin was tested with, go back to step 3 |
 | People are as they were | Linked accounts, disabled accounts, library limits, pictures, and what somebody has watched. Look at two or three people |
 | Signing in | **Sign in with Pocket ID** in a private browser window, and Quick Connect on a TV or in an app |
 | Syncing | In Pocket ID, **Sync now** on the client's **SCIM** tab reports no error. Add a new person to the group and sync: they get an account |

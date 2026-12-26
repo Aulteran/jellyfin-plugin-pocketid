@@ -116,7 +116,7 @@ its data, and an older one cannot read that. Then read the [changelog](../CHANGE
    is `PocketId_` and the old version. If you installed it from the catalogue, it is `Pocket ID for Jellyfin (unofficial)_` and the
    version. Never unpack a new version over an old one.
 3. Install the new version by hand, from step 4 above.
-4. Check the version under Dashboard, **Plugins**, and look at **Needs your attention** on the plugin's page. Sign in with Pocket ID
+4. Check the version under Dashboard, **Plugins**, and look at **Needs your attention** on the plugin's **Overview** tab. Sign in with Pocket ID
    once, and click **Sync now** on the client's **SCIM** tab in Pocket ID.
 
 If the old folder is still there, Jellyfin uses the higher version and deletes the older folder.

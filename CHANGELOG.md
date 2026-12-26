@@ -20,8 +20,8 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
 - **Passwords as you like.** Leave them on, refuse them for some people, or refuse them for everybody but one recovery
   administrator, who can always get in.
 - **Profile pictures** are copied from Pocket ID after a sign-in. One that somebody set in Jellyfin stays.
-- **A page in the dashboard** with the settings, a connection test, the linked accounts, people who wait for you, and
-  warnings.
+- **A page in the dashboard** in five tabs: an overview with the setup steps, the state and everything that needs your
+  attention, then connection, people, sync and passwords. It works on a phone and with the keyboard alone.
 
 **What you need**
 

@@ -61,6 +61,25 @@ public sealed partial class AdminPageTests
     }
 
     [Fact]
+    public void Every_tab_has_its_panel_and_every_warning_leads_to_a_place_on_its_tab()
+    {
+        var tabs = TabPattern().Matches(Html).Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(TabNamesPattern().Match(Script).Groups[1].Value, string.Join(", ", tabs.Select(t => $"'{t}'")));
+        Assert.All(tabs, t => Assert.Contains($"<div id=\"pidPanel{t}\" role=\"tabpanel\" aria-labelledby=\"pidTab{t}\"", Html, StringComparison.Ordinal));
+        Assert.Equal(tabs.Count, PanelPattern().Count(Html));
+
+        var places = PlacePattern().Matches(Script);
+        Assert.True(places.Count > 15);
+        Assert.All(places, p =>
+        {
+            var panel = Html.IndexOf($"id=\"pidPanel{p.Groups[1].Value}\"", StringComparison.Ordinal);
+            var target = Html.IndexOf($" id=\"{p.Groups[2].Value}\"", StringComparison.Ordinal);
+            var next = Html.IndexOf("role=\"tabpanel\"", panel + 60, StringComparison.Ordinal);
+            Assert.True(panel > 0 && target > panel && (next < 0 || target < next), p.Value);
+        });
+    }
+
+    [Fact]
     public void Every_field_has_a_label()
     {
         var fields = FieldPattern().Matches(Html).Select(m => m.Value).ToList();
@@ -73,16 +92,23 @@ public sealed partial class AdminPageTests
     [Fact]
     public void Every_fixed_word_has_a_text()
     {
-        string[] words =
+        string[] warnings =
         [
-            .. Enum.GetNames<ScimProblem>(), .. Enum.GetNames<ConnectionResult>(), .. Enum.GetNames<AccessState>(),
-            .. Enum.GetNames<LoginButtonState>(), .. Enum.GetNames<StoreCondition>().Where(n => n != nameof(StoreCondition.Ready)),
             "signOutPending", "administratorWithoutAccess", "recoveryAdministratorUnusable", "passwordSettingPending", "passwordRefusedOutsideSetting",
             "setupAccountLeftOver", "jellyfinNotTested", "linkedToOtherIssuer", "scimGroupNotChosen", "scimGroupNotSent",
             "scimGroupLooksDifferent", "loginButtonOldAddress", "recoveryAdministratorLockout", "recoveryAdministratorNoRemoteAccess",
             "recoveryAdministratorSchedule", "recoveryAdministratorClosedNow",
         ];
+        string[] words =
+        [
+            .. Enum.GetNames<ScimProblem>(), .. Enum.GetNames<ConnectionResult>(), .. Enum.GetNames<AccessState>(),
+            .. Enum.GetNames<LoginButtonState>(), .. Enum.GetNames<StoreCondition>().Where(n => n != nameof(StoreCondition.Ready)),
+        ];
         Assert.All(words, w => Assert.Matches($"(?m)^ +{w}: ", Script));
+
+        // A warning has its text, and a title with its place.
+        Assert.All(warnings, w => Assert.Matches($"(?m)^ +{w}: (w|\\(w, name\\)|\\(\\)) => ", Script));
+        Assert.All(warnings, w => Assert.Matches($"(?m)^ +{w}: \\['", Script));
         Assert.All(Enum.GetNames<PasswordMode>(), m => Assert.Contains($"value=\"{m}\"", Html, StringComparison.Ordinal));
     }
 
@@ -105,8 +131,21 @@ public sealed partial class AdminPageTests
     [GeneratedRegex("(?:find\\(|\\[)'(pid\\w+)'")]
     private static partial Regex FindPattern();
 
-    [GeneratedRegex(" (?:for|aria-labelledby|aria-describedby|data-copy)=\"([^\"]+)\"")]
+    [GeneratedRegex(" (?:for|form|aria-labelledby|aria-describedby|aria-controls|data-copy)=\"([^\"]+)\"")]
     private static partial Regex ReferencePattern();
+
+    [GeneratedRegex("<button id=\"pidTab([A-Z][a-z]+)\" type=\"button\" role=\"tab\" aria-controls=\"pidPanel\\1\"")]
+    private static partial Regex TabPattern();
+
+    [GeneratedRegex("role=\"tabpanel\"")]
+    private static partial Regex PanelPattern();
+
+    [GeneratedRegex("const tabNames = \\[([^\\]]+)\\]")]
+    private static partial Regex TabNamesPattern();
+
+    /// <summary>A tab and what is on it, one after the other, as warnings and the lines of the overview have them.</summary>
+    [GeneratedRegex("'(Connection|People|Sync|Passwords)',(?: target:)? *'(pid\\w+)'")]
+    private static partial Regex PlacePattern();
 
     [GeneratedRegex("<(?:input|select)[^>]*>")]
     private static partial Regex FieldPattern();

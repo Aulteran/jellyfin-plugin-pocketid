@@ -327,7 +327,8 @@ first kind `username` and `since`:
 The four about limits of the recovery administrator come in every password mode. They may be on purpose, so nothing is refused because of them.
 The page also shows them before passwords are refused.
 
-A new kind needs a text in `admin.js`. A test fails without one.
+A new kind needs a text in `admin.js`, and in `warningPlaces` a title, the tab it belongs to and the place there that solves it. A test
+fails without them.
 
 ### The admin page
 
@@ -340,6 +341,20 @@ A new kind needs a text in `admin.js`. A test fails without one.
 - Text from outside is set with `textContent`. Jellyfin's own message boxes are not used, because some of them take HTML.
 - Jellyfin keeps the page and shows it again later. So the page loads everything at `viewshow`, and at `viewhide` it
   clears the client secret and the SCIM token.
+- **Five tabs**, and all of them are in the page at all times. The closed ones are only hidden. When the page is left, the open tab
+  stays, and Jellyfin shows it again on the way back.
+- **A warning is never out of sight.** Overview shows all of them in full, and every other tab its own. The rest is one line there,
+  such as "2 more on other tabs", that leads to Overview. The tabs carry the number of theirs. A warning that belongs to no tab
+  (`jellyfinNotTested`) is shown in full on all of them, and so is a kind that the script does not know.
+- **Edits that are not saved** survive another tab and everything done there, although each action loads the data again: `load` fills
+  a form again only if it is named, and otherwise leaves the fields alone that somebody changed. Leaving the page drops them.
+- **What happened is said at the bottom**, which stays in sight, beside the button that saves the open tab. When the server refuses a
+  field, the page opens the Connection tab and puts the focus on the first such field.
+- The tabs follow the usual keyboard pattern (arrows, Home, End). Their handler calls `preventDefault`, and Jellyfin's own handler
+  for keys leaves such events alone.
+- Colours come from Jellyfin's `--jf-palette-*` variables, so the page follows the theme. The values behind them are for a dark one. The icons
+  are in a `template` in the HTML and copied by the script.
+- The server keeps the last sync problem for good. Overview calls it a problem only while there was no contact after it. The Sync tab always shows it.
 - Changing the issuer asks first, because the links and SCIM are lost for practical purposes. Only the page asks. The endpoint does not.
 
 ### The connection test

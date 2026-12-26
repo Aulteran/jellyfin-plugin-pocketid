@@ -81,8 +81,8 @@ opening the home page). Not tried: Safari, Firefox, a phone, HTTPS behind a prox
 The admin page's script does not run in an automated test either. Do this after a change in `Admin/Page` or `LoginButton.cs`,
 and for every new Jellyfin version:
 
-1. Run `lab.py all` and open Dashboard, Pocket ID, as `lab-recovery`. Look at it in 375x812 and on a wide screen, in a dark and a light theme.
-   Nothing may be cut off or scroll sideways.
+1. Run `lab.py all` and open Dashboard, Pocket ID, as `lab-recovery`. Look at every tab in 375x812 and on a wide screen, in a dark and a light theme.
+   Nothing may be cut off or scroll sideways. A new install, before the first save, must show the setup steps.
 2. Create the SCIM token, type something as the client secret, go to another page and back. Both must be gone.
 3. Open a confirmation with the keyboard only. A frame must show where the focus is. Escape must close it without doing anything, and the
    focus must be back on the button.
@@ -90,7 +90,12 @@ and for every new Jellyfin version:
 5. Remove the link of another account, then of your own. The question must say who is signed out and how they get in again, and the result must be
    in sight without scrolling. After your own, the page must offer "Sign in again", which leads to the login page.
 6. Add the login button and sign out. The button must be on the login page and open Pocket ID in the same tab.
-7. Follow [Installing](INSTALL.md) and [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, not `all`), with a new
+7. Move between the tabs with the arrow keys, Home and End. Jellyfin's own page must not move.
+8. Change a setting and the passwords choice without saving. Open other tabs, and link an account or choose a group there. Both changes must
+   still be there, with "Unsaved" on their tabs. Go to another page and back: both must be gone.
+9. Empty the client ID and save, then change to another tab at once. The page must come back to Connection, with the focus on the field and the problem below it.
+10. With a warning on one tab, look at the others. Each must show one line about it that leads to Overview, and the count must be on the tab.
+11. Follow [Installing](INSTALL.md) and [Setting it up](SETUP.md) step by step on a clean lab (`reset`, `start`, `seed`, not `all`), with a new
    group and client made in Pocket ID's pages. The names of the buttons there change with Pocket ID's versions.
 
 To see a picture in Jellyfin's own pages: sign in with Pocket ID, change the picture in Pocket ID, sign in again and look at the user menu.
