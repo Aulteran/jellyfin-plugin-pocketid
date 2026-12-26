@@ -272,10 +272,14 @@ public sealed class JellyfinServer(
     public Version GetVersion() => host.ApplicationVersion;
 
     /// <inheritdoc />
-    public string? GetLoginText() => configuration.GetConfiguration<BrandingOptions>(Branding).LoginDisclaimer;
+    public (string? Text, string? Css) GetLoginBranding()
+    {
+        var branding = configuration.GetConfiguration<BrandingOptions>(Branding);
+        return (branding.LoginDisclaimer, branding.CustomCss);
+    }
 
     /// <inheritdoc />
-    public void SetLoginText(string? text)
+    public void SetLoginBranding(string? text, string? css)
     {
         // A copy, because Jellyfin goes on using the object it handed out even if saving fails. With every property, also
         // one that a later version adds.
@@ -287,6 +291,7 @@ public sealed class JellyfinServer(
         }
 
         changed.LoginDisclaimer = text;
+        changed.CustomCss = css;
         configuration.SaveConfiguration(Branding, changed);
     }
 

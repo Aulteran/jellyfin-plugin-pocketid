@@ -5,7 +5,7 @@ namespace Jellyfin.Plugin.PocketId.Admin;
 
 public sealed partial class LoginButton
 {
-    // Jellyfin sanitizes the login disclaimer. This uses ordinary HTML and CSS without inline scripts.
+    // Jellyfin sanitizes the login disclaimer. Load the stylesheet through its Custom CSS setting.
     // If the stylesheet cannot load, the hidden checkbox stays hidden and Jellyfin remains usable.
     internal const string PresentationStyles = """
         @supports selector(:has(*)) {
@@ -26,8 +26,8 @@ public sealed partial class LoginButton
         }
         """;
 
-    private const string PresentationStart = "<div class=\"pocketid-password-help\"><style>@import url(\"";
-    private const string PresentationEnd = "\");</style><label class=\"pocketid-admin-login-label\" hidden><input type=\"checkbox\" id=\"pocketid-admin-login\"><span class=\"pocketid-admin-open\">Admin Login</span><span class=\"pocketid-admin-back\">Back to sign in</span></label></div>";
+    private const string PresentationMarkup = """<div class="pocketid-password-help"><label class="pocketid-admin-login-label" hidden><input type="checkbox" id="pocketid-admin-login"><span class="pocketid-admin-open">Admin Login</span><span class="pocketid-admin-back">Back to sign in</span></label></div>""";
+    private const string CssMarker = "Pocket ID recovery login";
 
     /// <summary>Updates the optional presentation without interrupting password policy changes or startup.</summary>
     /// <param name="publicUrl">The public Jellyfin URL, or null to remove the block.</param>
@@ -47,39 +47,66 @@ public sealed partial class LoginButton
         }
     }
 
-    /// <summary>Updates only the plugin's unmodified presentation block, retaining the administrator's text.</summary>
+    /// <summary>Updates only the plugin's unmodified presentation blocks, retaining the administrator's branding.</summary>
     /// <param name="publicUrl">The public Jellyfin URL, or null to remove the block.</param>
     /// <returns>False if somebody edited the block by hand.</returns>
     public bool SetPasswordPresentation(string? publicUrl)
     {
         lock (_lock)
         {
-            var old = server.GetLoginText() ?? string.Empty;
-            var match = PresentationPattern().Match(old);
-            var rest = match.Success ? old.Remove(match.Index, match.Length) : old;
-            if (rest.Contains("pocketid-password-help", StringComparison.OrdinalIgnoreCase)
-                || rest.Contains("pocketid-admin-login", StringComparison.OrdinalIgnoreCase))
+            var (oldText, oldCss) = server.GetLoginBranding();
+            var text = oldText ?? string.Empty;
+            var css = oldCss ?? string.Empty;
+            var markup = PresentationPattern().Match(text);
+            var stylesheet = StylesheetPattern().Match(css);
+            var restText = markup.Success ? text.Remove(markup.Index, markup.Length) : text;
+            var restCss = stylesheet.Success ? css.Remove(stylesheet.Index, stylesheet.Length) : css;
+            if (restText.Contains("pocketid-password-help", StringComparison.OrdinalIgnoreCase)
+                || restText.Contains("pocketid-admin-login", StringComparison.OrdinalIgnoreCase)
+                || restCss.Contains(CssMarker, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            // URL settings are validated as HTTP(S) addresses. Escape characters significant in CSS and HTML.
-            var block = publicUrl is null ? string.Empty : PresentationStart
-                + (publicUrl + "/PocketId/login.css").Replace("\\", "%5C", StringComparison.Ordinal)
-                    .Replace("\"", "%22", StringComparison.Ordinal).Replace("<", "%3C", StringComparison.Ordinal)
-                + PresentationEnd;
-            var next = match.Success
-                ? (block.Length == 0 ? rest : old[..match.Index] + block + match.Groups["end"].Value + old[(match.Index + match.Length)..])
-                : block.Length == 0 ? old : old.Length == 0 ? block : block + "\n\n" + old;
-            if (next != old)
+            var nextText = ReplaceBlock(text, markup, restText, publicUrl is null ? null : PresentationMarkup);
+            // An import goes before the administrator's style rules. The endpoint serves styles only
+            // in global refusal mode, so the regular form also works if the plugin is disabled.
+            var nextCss = ReplaceBlock(css, stylesheet, restCss, publicUrl is null ? null : CreateImport(publicUrl));
+            if (nextText != text || nextCss != css)
             {
-                server.SetLoginText(next.Length == 0 ? null : next);
+                server.SetLoginBranding(
+                    nextText == text ? oldText : nextText.Length == 0 ? null : nextText,
+                    nextCss == css ? oldCss : nextCss.Length == 0 ? null : nextCss);
             }
 
             return true;
         }
     }
 
-    [GeneratedRegex("""<div class="pocketid-password-help"><style>@import url\("[^"<>]*"\);</style><label class="pocketid-admin-login-label" hidden><input type="checkbox" id="pocketid-admin-login"><span class="pocketid-admin-open">Admin Login</span><span class="pocketid-admin-back">Back to sign in</span></label></div>(?<end>(?:\r?\n){0,2})""")]
+    private static string CreateImport(string publicUrl)
+    {
+        // URL settings are validated as HTTP(S) addresses. Escape characters significant in CSS.
+        var url = new Uri(publicUrl + "/PocketId/login.css").AbsoluteUri
+            .Replace("\\", "%5C", StringComparison.Ordinal).Replace("\"", "%22", StringComparison.Ordinal);
+        return $"/* {CssMarker} */\n@import url(\"{url}\");";
+    }
+
+    private static string ReplaceBlock(string original, Match match, string rest, string? block)
+    {
+        if (block is null)
+        {
+            return rest;
+        }
+
+        return match.Success
+            ? original[..match.Index] + block + match.Groups["end"].Value + original[(match.Index + match.Length)..]
+            : original.Length == 0 ? block : block + "\n\n" + original;
+    }
+
+    // Recognize the preceding release candidate's generated style element so startup can migrate it.
+    [GeneratedRegex("""<div class="pocketid-password-help">(?:<style>@import url\("[^"<>]*"\);</style>)?<label class="pocketid-admin-login-label" hidden><input type="checkbox" id="pocketid-admin-login"><span class="pocketid-admin-open">Admin Login</span><span class="pocketid-admin-back">Back to sign in</span></label></div>(?<end>(?:\r?\n){0,2})""")]
     private static partial Regex PresentationPattern();
+
+    [GeneratedRegex("""/\* Pocket ID recovery login \*/\r?\n@import url\("[^"<>]*/PocketId/login\.css"\);(?<end>(?:\r?\n){0,2})""")]
+    private static partial Regex StylesheetPattern();
 }

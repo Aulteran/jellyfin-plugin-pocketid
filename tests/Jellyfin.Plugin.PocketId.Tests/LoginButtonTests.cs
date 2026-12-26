@@ -14,19 +14,46 @@ public sealed class LoginButtonTests
     [InlineData("# Welcome\r\n\r\nKeep this text.")]
     public void Password_presentation_preserves_branding_and_can_be_updated_and_removed(string text)
     {
-        var server = new FakeJellyfin { LoginText = LoginButton.Add(text, Url) };
+        const string customCss = "@import url(\"theme.css\");\r\nbody { color: red; }\r\n";
+        var server = new FakeJellyfin { LoginText = LoginButton.Add(text, Url), CustomCss = customCss };
         var button = new LoginButton(server);
         var original = server.LoginText;
         Assert.True(button.SetPasswordPresentation(Url));
         var installed = server.LoginText;
         Assert.Contains("Admin Login", installed, StringComparison.Ordinal);
-        Assert.Contains("/PocketId/login.css", installed, StringComparison.Ordinal);
+        Assert.DoesNotContain("<style", installed, StringComparison.Ordinal);
+        Assert.Contains($"{Url}/PocketId/login.css", server.CustomCss, StringComparison.Ordinal);
+        Assert.EndsWith(customCss, server.CustomCss, StringComparison.Ordinal);
+        var installedCss = server.CustomCss;
         Assert.True(button.SetPasswordPresentation(Url));
         Assert.Equal(installed, server.LoginText);
+        Assert.Equal(installedCss, server.CustomCss);
         Assert.True(button.SetPasswordPresentation("https://other.example"));
-        Assert.Contains("https://other.example/PocketId/login.css", server.LoginText, StringComparison.Ordinal);
+        Assert.Equal(installed, server.LoginText);
+        Assert.Contains("https://other.example/PocketId/login.css", server.CustomCss, StringComparison.Ordinal);
         Assert.True(button.SetPasswordPresentation(null));
         Assert.Equal(original, server.LoginText);
+        Assert.Equal(customCss, server.CustomCss);
+    }
+
+    [Fact]
+    public void Existing_presentation_moves_its_import_into_custom_css()
+    {
+        const string text = "Existing branding";
+        const string oldStyle = """<style>@import url("https://example.com/PocketId/login.css");</style>""";
+        var server = new FakeJellyfin { LoginText = text };
+        var button = new LoginButton(server);
+        Assert.True(button.SetPasswordPresentation(Url));
+        var migratedText = server.LoginText;
+        var migratedCss = server.CustomCss;
+        server.LoginText = migratedText!.Replace("<label", oldStyle + "<label", StringComparison.Ordinal);
+        server.CustomCss = null;
+        Assert.True(button.SetPasswordPresentation(Url));
+        Assert.Equal(migratedText, server.LoginText);
+        Assert.Equal(migratedCss, server.CustomCss);
+        Assert.True(button.SetPasswordPresentation(null));
+        Assert.Equal(text, server.LoginText);
+        Assert.Null(server.CustomCss);
     }
 
     [Fact]
@@ -40,6 +67,20 @@ public sealed class LoginButtonTests
         Assert.False(button.SetPasswordPresentation(null));
         Assert.False(button.SetPasswordPresentation(Url));
         Assert.Equal(edited, server.LoginText);
+    }
+
+    [Fact]
+    public void Edited_css_import_is_left_alone()
+    {
+        var server = new FakeJellyfin { LoginText = LoginButton.Add("Welcome", Url) };
+        var button = new LoginButton(server);
+        Assert.True(button.SetPasswordPresentation(Url));
+        var text = server.LoginText;
+        var css = server.CustomCss = server.CustomCss!.Replace("login.css", "custom.css", StringComparison.Ordinal);
+        Assert.False(button.SetPasswordPresentation(null));
+        Assert.False(button.SetPasswordPresentation(Url));
+        Assert.Equal(text, server.LoginText);
+        Assert.Equal(css, server.CustomCss);
     }
 
     [Theory]

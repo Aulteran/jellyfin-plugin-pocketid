@@ -51,6 +51,8 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     public string? LoginText { get; set; }
 
+    public string? CustomCss { get; set; }
+
     public int TokenCount
     {
         get
@@ -239,9 +241,13 @@ internal sealed class FakeJellyfin : IJellyfinServer
 
     public Version GetVersion() => Version;
 
-    public string? GetLoginText() => LoginText;
+    public (string? Text, string? Css) GetLoginBranding() => (LoginText, CustomCss);
 
-    public void SetLoginText(string? text) => LoginText = text;
+    public void SetLoginBranding(string? text, string? css)
+    {
+        LoginText = text;
+        CustomCss = css;
+    }
 
     /// <summary>Does not count as a change of the "disabled" setting, as in the real one.</summary>
     public Task SetPasswordProviderAsync(Guid id, string providerId, bool needsPassword) =>

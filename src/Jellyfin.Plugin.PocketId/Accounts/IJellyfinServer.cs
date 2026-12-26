@@ -192,11 +192,12 @@ public interface IJellyfinServer
     /// <returns>The version.</returns>
     Version GetVersion();
 
-    /// <summary>Gets the text on Jellyfin's login page: Markdown with HTML.</summary>
-    /// <returns>The text, or null.</returns>
-    string? GetLoginText();
+    /// <summary>Gets Jellyfin's login disclaimer and custom stylesheet.</summary>
+    /// <returns>The disclaimer and custom CSS, each null when unset.</returns>
+    (string? Text, string? Css) GetLoginBranding();
 
-    /// <summary>Replaces the text on Jellyfin's login page, and nothing else of its branding.</summary>
-    /// <param name="text">The text, or null for none.</param>
-    void SetLoginText(string? text);
+    /// <summary>Saves Jellyfin's login disclaimer and custom stylesheet together.</summary>
+    /// <param name="text">The disclaimer, or null for none.</param>
+    /// <param name="css">The custom CSS, or null for none.</param>
+    void SetLoginBranding(string? text, string? css);
 }

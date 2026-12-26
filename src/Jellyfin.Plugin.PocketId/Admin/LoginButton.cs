@@ -51,7 +51,7 @@ public sealed partial class LoginButton(IJellyfinServer server)
     /// <returns>Its state, and whether what is there leads to the public URL.</returns>
     public (LoginButtonState State, bool PointsHere) Find(string publicUrl)
     {
-        var text = server.GetLoginText() ?? string.Empty;
+        var text = server.GetLoginBranding().Text ?? string.Empty;
         return (Describe(text, publicUrl), text.Contains($"\"{HtmlEncoder.Default.Encode(publicUrl)}/PocketId/start\"", StringComparison.Ordinal));
     }
 
@@ -107,11 +107,12 @@ public sealed partial class LoginButton(IJellyfinServer server)
     {
         lock (_lock)
         {
-            var old = server.GetLoginText() ?? string.Empty;
+            var (oldText, css) = server.GetLoginBranding();
+            var old = oldText ?? string.Empty;
             var text = change(old);
             if (text != old)
             {
-                server.SetLoginText(text.Length == 0 ? null : text);
+                server.SetLoginBranding(text.Length == 0 ? null : text, css);
             }
         }
     }
