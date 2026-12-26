@@ -60,11 +60,21 @@ say. The lab's test browser writes each code, state, nonce, cookie, ticket, acce
 `data/run/secrets-seen.json`, and the SCIM tests write their tokens there. The `Logs` round looks for them, for the client secret and for anything shaped like an
 ID token. It leaves out one line, which is Jellyfin's own: `Logging out access token ...`.
 
-## The hand-over to the Android app
+## The hand-over to an app
 
-`HandOverTests`, in the unit tests and the lab, use two clients with their own cookies: one says it is an Android
-WebView, the other is the browser. Expiry after five minutes and the limits on waiting requests are in the unit tests
-only, which have a clock that can be moved. No test runs the Android app.
+`HandOverTests`, in the unit tests and the lab, use two clients with their own cookies: one says it is the app's view,
+with the User-Agent of an Android WebView or of the app on an Apple device, the other is the browser. Expiry after five
+minutes and the limits on waiting requests are in the unit tests only, which have a clock that can be moved. No test runs
+an app.
+
+By hand:
+
+- **Android:** a whole sign-in with the official app 2.7.3 and Chrome 133 in an Android 16 emulator with Jellyfin 12.4,
+  with a one-time code at Pocket ID, so without the passkey prompt. A user has since confirmed it on real phones.
+- **iPhone:** a whole sign-in in the iPhone simulator (iPhone 18 Pro, iOS 27.3) with Jellyfin 12.0, with a real test
+  passkey and simulated Face ID. It used a small stand-in app that behaves like the official app as read from its source
+  (1.8.0.5 and 1.8.1.1). A user has since confirmed the sign-in with the official app on a real iPhone. **Not known to
+  be tested:** an iPad, an iCloud passkey and iCloud Private Relay.
 
 ## Checked by hand
 
@@ -122,9 +132,8 @@ port. Open the app's page through it, and its link in another tab, directly.
 2. Start again and press **Cancel**. The app's page must say so, offer **Try again** and stop asking the server.
 3. Get a link with `curl`, a `; wv)` User-Agent and `X-Forwarded-For: 203.0.113.7`. The browser must offer three numbers.
 
-Done on 2026-12-25 in a Chromium browser with Jellyfin 12.0: all three, and a wrong number. A whole sign-in was also done
-with the official Android app 2.7.3 and Chrome 133 in an Android 16 emulator with Jellyfin 12.4, with a one-time code at
-Pocket ID. Not tried: the passkey prompt and a real phone with the app, iOS.
+Done on 2026-12-25 in a Chromium browser with Jellyfin 12.0: all three, and a wrong number. The tries with apps are
+[above](#the-hand-over-to-an-app).
 
 To see a picture in Jellyfin's own pages: sign in with Pocket ID, change the picture in Pocket ID, sign in again and look at the user menu.
 The lab tests check this through Jellyfin's API.

@@ -9,8 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.PocketId.SignIn;
 
 /// <content>
-/// The hand-over to the Android app, whose WebView has no passkeys. The app shows a link, the person signs in in their
-/// browser and approves there, and the app gets a ticket like any other.
+/// The hand-over to an app whose view cannot use passkeys: Jellyfin's Android app, and its app for iPhone and iPad. The app
+/// shows a link, the person signs in in their browser and approves there, and the app gets a ticket like any other.
 /// </content>
 public sealed partial class SignInController
 {
@@ -34,8 +34,9 @@ public sealed partial class SignInController
             ? (HandOverState.Cancelled, "Cancelled", "Nothing was signed in.")
             : confirmation.NeedsNumber && body.Number != confirmation.Request.Number
                 ? (HandOverState.WrongNumber, "Wrong number", "Nothing was signed in. Start again in the Jellyfin app if it was you.")
-                : (HandOverState.Approved, "You can go back to the Jellyfin app",
-                    "Switch to it with your phone's recent apps button or gesture. Do not use the Back button here.");
+                : (HandOverState.Approved, "You can go back to the Jellyfin app", confirmation.Request.IsForApple
+                    ? "Tap Done to close this window. Jellyfin then signs you in."
+                    : "Switch to it with your phone's recent apps button or gesture. Do not use the Back button here.");
         var approval = answer == HandOverState.Approved ? confirmation.Approval : null;
         return Task.FromResult<IActionResult>(confirmation.Request.TryAnswer(answer, approval)
             ? Ok(new HandOverResponse { State = approval is null ? "ended" : "approved", Title = title, Message = message })
@@ -90,12 +91,23 @@ public sealed partial class SignInController
     // What the Android system WebView says of itself. Apps that are built on it show pages this way.
     private bool IsAndroidWebView() => Request.Headers.UserAgent.ToString().Contains("; wv)", StringComparison.Ordinal);
 
-    private ContentResult WaitForBrowser(PocketIdSettings settings, string returnUrl)
+    // A view inside an app on an Apple device. Unlike Safari and the other browsers there, it does not say "Safari/". An
+    // iPad may call itself a Macintosh.
+    private bool IsAppleView()
+    {
+        var agent = Request.Headers.UserAgent.ToString();
+        return agent.Contains("AppleWebKit/", StringComparison.Ordinal)
+            && !agent.Contains("Safari/", StringComparison.Ordinal)
+            && (agent.Contains("iPhone", StringComparison.Ordinal) || agent.Contains("iPad", StringComparison.Ordinal)
+                || agent.Contains("Macintosh", StringComparison.Ordinal));
+    }
+
+    private ContentResult WaitForBrowser(PocketIdSettings settings, string returnUrl, bool apple)
     {
         var id = Secrets.New();
         var waiter = BrowserCookies.Set(Response, settings, BrowserCookies.Wait, SameSiteMode.Strict, HandOver.Lifetime);
-        var request = requests.HandOvers.Add(id, waiter, HttpContext.GetNormalizedRemoteIP(), returnUrl);
-        return Pages.WaitForBrowser(Response, settings, id, request.Number, returnUrl);
+        var request = requests.HandOvers.Add(id, waiter, HttpContext.GetNormalizedRemoteIP(), returnUrl, apple);
+        return Pages.WaitForBrowser(Response, settings, id, request.Number, returnUrl, apple);
     }
 
     /// <summary>Asks the person in the browser whether the app may sign in as them. The browser gets no session.</summary>

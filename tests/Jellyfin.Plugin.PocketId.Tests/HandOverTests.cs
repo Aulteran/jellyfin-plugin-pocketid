@@ -20,6 +20,70 @@ public sealed partial class HandOverTests : HostTest
     private const string Chrome =
         "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
+    // Jellyfin's app for iPhone and iPad sets no User-Agent of its own, so it has WebKit's: without "Safari/". An iPad
+    // may call itself a Macintosh.
+    private const string IPhoneApp =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+
+    private const string IPadApp =
+        "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+
+    private const string IPadAsMacApp =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+
+    private const string IPhoneSafari =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
+    private const string IPadSafari =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+    private const string MacChrome =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private const string IPhoneChrome =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1";
+
+    private const string IPhoneFirefox =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15";
+
+    [Theory]
+    [InlineData(IPhoneApp)]
+    [InlineData(IPadApp)]
+    [InlineData(IPadAsMacApp)]
+    public async Task The_app_on_an_Apple_device_signs_in_after_an_approval_in_the_browser(string agent)
+    {
+        using var app = Host.NewBrowser();
+        app.Headers.TryAddWithoutValidation("User-Agent", agent);
+        var request = await StartAsync(app, "?returnUrl=%2Fweb%2F%23%2Fmovies");
+        Assert.Contains(
+            $"data-direct=\"{Host.PublicUrl}/PocketId/start?direct=true&amp;returnUrl=%2Fweb%2F%23%2Fmovies\" data-apple>",
+            request.Page, StringComparison.Ordinal);
+        Assert.Contains("come back to this app", request.Page, StringComparison.Ordinal);
+        Assert.Contains("Back to Jellyfin</a>", request.Page, StringComparison.Ordinal);
+        Assert.Equal("waiting", await StateAsync(app));
+
+        // The window on top of the app has its own cookies, as every other client here.
+        var page = await ConfirmationAsync(Browser, request.Link);
+        var approved = await JsonAsync(await ApproveAsync(Browser, page.Ticket));
+        Assert.Equal(("approved", "You can go back to the Jellyfin app"), (Text(approved["state"]), Text(approved["title"])));
+        Assert.Equal("Tap Done to close this window. Jellyfin then signs you in.", Text(approved["message"]));
+        Assert.Null(approved["ticket"]);
+        Assert.Empty(Host.Jellyfin.Devices);
+
+        var answer = await WaitAsync(app);
+        Assert.Equal("approved", Text(answer["state"]));
+        var session = await JsonAsync(await app.CompleteAsync(Text(answer["ticket"]), deviceId: "the-app"));
+        Assert.Equal($"{Host.PublicUrl}/web/#/movies", Text(session["returnUrl"]));
+        Assert.Equal("the-app", Assert.Single(Host.Jellyfin.Devices).DeviceId);
+    }
+
+    [Fact]
+    public async Task The_page_for_an_Android_app_is_not_marked_as_one_for_Apple()
+    {
+        using var app = NewApp();
+        Assert.DoesNotContain("data-apple>", (await StartAsync(app)).Page, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_app_signs_in_after_an_approval_in_the_browser()
     {
@@ -327,6 +391,13 @@ public sealed partial class HandOverTests : HostTest
     [InlineData(null, "")]
     [InlineData(Chrome, "")]
     [InlineData(WebView, "?direct=true")]
+    [InlineData(IPhoneApp, "?direct=true")]
+    [InlineData(IPadAsMacApp, "?direct=true")]
+    [InlineData(IPhoneSafari, "")]
+    [InlineData(IPadSafari, "")]
+    [InlineData(MacChrome, "")]
+    [InlineData(IPhoneChrome, "")]
+    [InlineData(IPhoneFirefox, "")]
     public async Task Other_browsers_and_the_direct_way_go_to_the_issuer_as_before(string? agent, string query)
     {
         if (agent is not null)
@@ -342,11 +413,14 @@ public sealed partial class HandOverTests : HostTest
         Assert.Equal(HttpStatusCode.OK, session.StatusCode);
     }
 
-    [Fact]
-    public async Task Linking_in_a_WebView_is_as_before()
+    [Theory]
+    [InlineData(WebView)]
+    [InlineData(IPhoneApp)]
+    public async Task Linking_in_a_WebView_is_as_before(string agent)
     {
         var user = Host.Jellyfin.Add("bob");
-        using var app = NewApp();
+        using var app = Host.NewBrowser();
+        app.Headers.TryAddWithoutValidation("User-Agent", agent);
         var token = Host.Jellyfin.NewToken(user.Id);
         (await app.PostAsync("/PocketId/link", new { }, token, Host.PublicUrl)).Dispose();
         using var response = await app.GetAsync($"{Host.PublicUrl}/PocketId/start?link=true");

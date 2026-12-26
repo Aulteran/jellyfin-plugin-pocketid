@@ -3,22 +3,26 @@
 Native and TV apps have no button for Pocket ID, and this plugin cannot add one. Use Quick Connect, which is part
 of Jellyfin: the TV shows a code, and you confirm it in a browser where you are signed in.
 
-## The Android app
+## The Android and iPhone apps
 
-The official Jellyfin Android app shows Jellyfin's web pages, so it has the login button, but it cannot use passkeys
-itself. The plugin therefore lets you sign in in your phone's browser and come back to the app, without a code.
+The official Jellyfin apps for Android and for iPhone and iPad (Jellyfin Mobile) show Jellyfin's web pages, so they have
+the login button, but they cannot use passkeys themselves. The plugin therefore lets you sign in in your phone's browser
+and come back to the app, without a code. Swiftfin and other native apps cannot do this: use Quick Connect.
 
-> Tested with the official Android app 2.7.3 and Chrome 133 in an Android 16 emulator with Jellyfin 12.4, signing in at
-> Pocket ID with a one-time code. **The passkey prompt itself and a real phone are not tested in the app.** iOS is not
-> tested.
+> Users have confirmed this on real Android phones and on a real iPhone. **An iPad is not tested.** See
+> [Testing](TESTING.md#the-hand-over-to-an-app).
 
 1. Connect the app to Jellyfin's public address and press **Sign in with Pocket ID**.
-2. Press **Continue in your browser** and sign in with your passkey.
-3. The browser asks **Sign in the app?** Check that it shows the same number as the app. If the two are on different
-   networks, you choose the number out of three.
-4. Press **Sign in the app**. Switch back to the Jellyfin app with your phone's recent apps button or gesture. Do not
-   use Back, which leads into Pocket ID's old pages. The app completes the sign-in when it comes to the front again. If
-   Android has closed it meanwhile, start again.
+2. Press **Continue in your browser** and sign in with your passkey. On iPhone and iPad, the browser is a Safari window
+   on top of the app.
+3. The browser asks **Sign in the app?** Check that it shows the same number as the app. If the app and the browser reach
+   the server from different networks, you choose the number out of three. iCloud Private Relay may cause this; that is
+   expected, but not tested.
+4. Press **Sign in the app**. Then go back:
+   - **iPhone and iPad:** tap **Done** to close the window. Jellyfin then signs you in.
+   - **Android:** switch back to the Jellyfin app with your phone's recent apps button or gesture. Do not use Back, which
+     leads into Pocket ID's old pages. The app completes the sign-in when it comes to the front again. If Android has
+     closed it meanwhile, start again.
 
 You have five minutes. **Only approve if you have just started this yourself in your own app.** Whoever sent you such a
 link would get into your account.

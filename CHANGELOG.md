@@ -9,9 +9,9 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
 **What it does**
 
 - **Sign in with Pocket ID.** People use their passkey instead of a Jellyfin password. TVs and native apps use Quick Connect.
-- **Passkeys for the Android app.** The official app cannot use passkeys itself, so it offers to continue in the phone's
-  browser. You sign in there, approve, and go back to the app: no code to copy. It was tested in an Android emulator, not
-  with a passkey or on a real phone. iOS is not tested.
+- **Passkeys for the Android and iPhone apps.** The official Android app and iPhone and iPad app cannot use passkeys
+  themselves, so they offer to continue in the phone's browser. You sign in there, approve, and go back to the app: no
+  code to copy. Users have confirmed it on real Android phones and on a real iPhone. An iPad is not tested.
 - **One group decides who is in.** Whoever is in your Pocket ID group gets a Jellyfin account. Whoever leaves it is
   signed out, and their account is disabled. The plugin never deletes an account, so somebody who comes back finds
   everything as it was.
@@ -47,9 +47,9 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
 - A film that is already open in direct play does not stop when somebody loses access.
 - API keys belong to the server and not to a person. When an administrator leaves, delete the keys that they may know.
 - The plugin cannot add a button to Jellyfin's TV and native apps. They need Quick Connect. Only apps that show
-  Jellyfin's web pages, such as the official Android app, have the login button.
+  Jellyfin's web pages, such as the official Android and iPhone apps, have the login button. Swiftfin does not.
 - Approving a sign-in for an app that somebody else started signs that person in to your account. Behind a reverse proxy,
   set Jellyfin's known proxies, or the check that compares the two networks cannot work.
 - After a sign-in through the phone's browser, Jellyfin's device list shows the session as "Jellyfin Web", separate from
-  the Android app's own entry.
+  the app's own entry.
 - It works with one Pocket ID and one group. Libraries and administrator rights are not taken from Pocket ID.

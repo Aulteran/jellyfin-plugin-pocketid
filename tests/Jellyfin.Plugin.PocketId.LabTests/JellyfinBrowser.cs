@@ -56,6 +56,13 @@ internal sealed partial class JellyfinBrowser : IDisposable
         "User-Agent",
         "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36");
 
+    /// <summary>Says that this is the view of Jellyfin's app for iPhone and iPad, which sets no User-Agent of its own.</summary>
+    public void BeAppleApp() => BeAgent(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148");
+
+    /// <summary>Says which browser this is.</summary>
+    public void BeAgent(string agent) => _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", agent);
+
     /// <summary>Opens a page of the plugin and follows nothing.</summary>
     public async Task<(HttpStatusCode Status, string Body)> OpenAsync(string address)
     {

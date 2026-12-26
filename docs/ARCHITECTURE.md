@@ -25,7 +25,7 @@ parts must respect.
 | Part | Job | State |
 |---|---|---|
 | `State/` | Settings, links, waiting accounts and session records in one file | Built |
-| `SignIn/` | OpenID Connect code flow with PKCE, state and nonce; linking one's own account; the [hand-over to the Android app](#handing-over-to-the-android-app) | Built |
+| `SignIn/` | OpenID Connect code flow with PKCE, state and nonce; linking one's own account; the [hand-over to the Android and iPhone apps](#handing-over-to-an-app) | Built |
 | `Accounts/` | The only code that creates, links, enables, disables or signs in to Jellyfin accounts | Built |
 | `Admin/` | The admin page, its endpoints, warnings, connection test and login button | Built |
 | `Scim/` | Takes in people and groups from Pocket ID | Built |
@@ -67,7 +67,7 @@ plain text, because Jellyfin has no protected storage for plugins.
 
 | Address | For | Does |
 |---|---|---|
-| `GET /PocketId/start` | Everyone | Sends the browser to Pocket ID. Optional `returnUrl`, such as `/web/#/home`. An Android WebView gets [another page](#handing-over-to-the-android-app) unless there is `direct=true` |
+| `GET /PocketId/start` | Everyone | Sends the browser to Pocket ID. Optional `returnUrl`, such as `/web/#/home`. The view of an Android or Apple app gets [another page](#handing-over-to-an-app) unless there is `direct=true` |
 | `GET /PocketId/callback` | Everyone | Checks the answer, prepares the account, shows a page with a ticket |
 | `POST /PocketId/complete` | Everyone | Exchanges the ticket for a Jellyfin session, or [confirms a link](#linking-ones-own-account) with the Jellyfin password |
 | `POST /PocketId/link` | Signed-in users | Begins linking the caller's account; open the returned address in the same browser |
@@ -103,7 +103,7 @@ Things that are easy to break:
   has its own, named after its state, so several tabs work. A browser keeps the latest three. The return address may have 1024
   characters, so that each stays below the 4 KB that browsers allow and all together below what proxies usually allow.
 - **Tickets and requests to link** are in memory (`PendingStore`), and only for people who have proved who they are.
-  Whoever has more than 20 loses their own oldest one. [Waiting apps](#handing-over-to-the-android-app) are the one thing that
+  Whoever has more than 20 loses their own oldest one. [Waiting apps](#handing-over-to-an-app) are the one thing that
   somebody who has proved nothing can make the server keep.
 - **Requests that anybody can cause.** Pocket ID's settings and keys are loaded once in 10 minutes for all sign-ins together, and after
   a failure not again for 5 seconds. They are also loaded again when an ID token has an unknown key, which only Pocket ID itself can bring about,
@@ -114,21 +114,26 @@ Things that are easy to break:
 - **One host.** Pocket ID's published addresses must be on the issuer's host. A setup where the token
   address is on an internal host is refused.
 
-### Handing over to the Android app
+### Handing over to an app
 
-The official Jellyfin Android app shows the web client in a WebView without WebAuthn, so Pocket ID cannot use a passkey
-there. A plugin cannot change that. The person signs in in the phone's browser instead, and the app gets the session.
-This is for the Android app only. It was tested with the official app 2.7.3 and Chrome 133 in an Android 16 emulator with
-Jellyfin 12.4, signing in at Pocket ID with a one-time code. **The passkey prompt itself and a real phone are not tested
-in the app.** iOS is not tested. Native and TV apps still use
-[Quick Connect](QUICK-CONNECT.md).
+The official Jellyfin apps for Android and for iPhone and iPad (Jellyfin Mobile) show the web client in a view where
+Pocket ID cannot use a passkey. A plugin cannot change that. The person signs in in the phone's browser instead, and the
+app gets the session. Swiftfin and other native apps cannot use this; they use [Quick Connect](QUICK-CONNECT.md).
+What was tried with which app is in [Testing](TESTING.md#the-hand-over-to-an-app).
 
-1. `GET start` from a User-Agent with `; wv)`, without `link=true` or `direct=true`, keeps a request for five minutes and
-   shows a page: a link with a random ID that opens in the browser, a number from 10 to 99, and "Back to Jellyfin", which
-   just leaves the request to expire. The app also gets a cookie with a second secret (`__Host-PocketIdWait`, `HttpOnly`,
-   `SameSite=Strict`). If the WebView does have `PublicKeyCredential`, the page goes on to the direct way
-   (`direct=true`) at once. The page does not offer that way otherwise: without passkeys Pocket ID leads nowhere in the
-   app, and Back does not return from it.
+1. `GET start` from such a view, without `link=true` or `direct=true`, keeps a request for five minutes and shows a page:
+   a link with a random ID that opens in the browser, a number from 10 to 99, and "Back to Jellyfin", which just leaves
+   the request to expire. The app also gets a cookie with a second secret (`__Host-PocketIdWait`, `HttpOnly`,
+   `SameSite=Strict`). The page does not otherwise offer the direct way (`direct=true`): without passkeys Pocket ID leads
+   nowhere in the app, and Back does not return from it.
+   - **Android:** the User-Agent contains `; wv)`. If the WebView does have `PublicKeyCredential`, the page goes on to
+     the direct way at once.
+   - **Apple:** the User-Agent contains `AppleWebKit/`, does not contain `Safari/`, and contains `iPhone`, `iPad` or
+     `Macintosh` (an iPad may call itself a Macintosh). The page is marked for Apple, and its script shows it only if
+     `window.ExpoAppInfo` and `window.NativeShell.openUrl` exist, which the official app provides. All other Apple views
+     go on to the direct way, as before. `PublicKeyCredential` is not used to decide: that it exists in such a view does
+     not mean that passkeys work there. The button calls `NativeShell.openUrl`, which opens a Safari window on top of the
+     app; an ordinary link would load over the waiting page. A second press within a second is ignored.
 2. The link (`start?handover=<ID>`) starts an ordinary sign-in in the browser: PKCE, state, nonce and browser cookie.
    The ID travels in the encrypted cookie of that sign-in. It can be started again until it is answered or expires.
 3. The callback prepares the account and, instead of giving the browser a ticket for a session, asks whether the app may
@@ -165,8 +170,9 @@ Also:
 - The app's session belongs to the Pocket ID session of the browser. Signing out of Pocket ID there
   [signs the app out too](#signing-out), unlike a TV with Quick Connect.
 - The app has to be connected to the public URL, as for every sign-in here.
-- After approval the person returns with the phone's recent apps, not with Back, which in the browser leads into Pocket
-  ID's old pages. The app completes the sign-in when it comes to the front. If Android closed it meanwhile, one starts again.
+- After approval, on Android the person returns with the phone's recent apps, not with Back, which in the browser leads
+  into Pocket ID's old pages. The app completes the sign-in when it comes to the front. If Android closed it meanwhile, one
+  starts again. On Apple devices the person taps Done to close the window, and the app's page completes the sign-in.
 - Jellyfin's device list shows the session as "Jellyfin Web", separate from the app's own entry.
 - If the answer with the ticket gets lost on the way, the person starts again.
 

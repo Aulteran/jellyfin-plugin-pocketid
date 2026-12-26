@@ -65,7 +65,7 @@ Each person is linked by their permanent Pocket ID user ID, never by name or ema
 Join the group and a Jellyfin account appears, with access to every library. Leave it and the person is signed out and their account is disabled. The plugin never deletes an account, so whoever comes back finds everything as it was.
 
 ### Passkeys in the browser, Quick Connect on the TV
-One click adds a **Sign in with Pocket ID** button to the login page. The official Android app can [continue in the phone's browser](docs/QUICK-CONNECT.md#the-android-app) to use a passkey (tested in an emulator, not yet on a real phone). TVs and native apps use Jellyfin's own [Quick Connect](docs/QUICK-CONNECT.md): the screen shows a short code, and people approve it in a browser where they're already signed in. Nobody types a password with a remote.
+One click adds a **Sign in with Pocket ID** button to the login page. The official Android app and iPhone and iPad app can [continue in the phone's browser](docs/QUICK-CONNECT.md#the-android-and-iphone-apps) to use a passkey. TVs and native apps use Jellyfin's own [Quick Connect](docs/QUICK-CONNECT.md): the screen shows a short code, and people approve it in a browser where they're already signed in. Nobody types a password with a remote.
 
 ### Passwords, until you're ready
 Existing passwords keep working by default. Later, you can refuse them for the people you choose, or for everyone except your recovery administrator. Refuse them for everyone, with the login button added, and the login page becomes one column: **Sign in with Pocket ID**, Quick Connect and a small **Admin Login** link, which opens the password form in a window. You can reverse the setting at any time.

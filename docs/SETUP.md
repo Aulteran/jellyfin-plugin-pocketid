@@ -133,8 +133,8 @@ Use each token for **one** Pocket ID client only. Two clients with the same toke
 
 A new account can see all libraries. Change that on the user's page in Jellyfin. The plugin keeps your changes.
 
-In the official Android app, the same button leads through the phone's browser, so that passkeys work: see
-[The Android app](QUICK-CONNECT.md#the-android-app). That was tested in an Android emulator, not on a real phone, and iOS is not tested. For this:
+In the official Android app and the official iPhone and iPad app, the same button leads through the phone's browser, so
+that passkeys work: see [The Android and iPhone apps](QUICK-CONNECT.md#the-android-and-iphone-apps). For this:
 
 - Connect the app to the public address from the settings.
 - If there is a reverse proxy in front of Jellyfin, enter its address under Dashboard, **Networking**, **Known proxies**.

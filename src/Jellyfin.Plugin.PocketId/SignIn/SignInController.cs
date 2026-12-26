@@ -45,10 +45,10 @@ public sealed partial class SignInController(
             : string.Empty,
         "text/css");
 
-    /// <summary>Sends the browser to Pocket ID. An Android WebView first gets a page that leads to the phone's browser.</summary>
+    /// <summary>Sends the browser to Pocket ID. An app's own view first gets a page that leads to the phone's browser.</summary>
     /// <param name="returnUrl">Where to go afterwards, below the public URL. Only the web client is possible.</param>
     /// <param name="link">Whether to link the account that asked for it just before, instead of signing in.</param>
-    /// <param name="direct">Whether to sign in here, even in an Android WebView.</param>
+    /// <param name="direct">Whether to sign in here, even in an app's view.</param>
     /// <param name="handOver">The ID of an app's request, in the link that the app shows.</param>
     /// <returns>A redirect, the page for an app, or a page that says what is wrong.</returns>
     [HttpGet("start")]
@@ -82,9 +82,9 @@ public sealed partial class SignInController(
                     return Pages.Refused(Response, Refusal.Expired, settings);
                 }
             }
-            else if (!direct && IsAndroidWebView())
+            else if (!direct && (IsAndroidWebView() || IsAppleView()))
             {
-                return WaitForBrowser(settings, ReturnUrl.Create(settings, returnUrl));
+                return WaitForBrowser(settings, ReturnUrl.Create(settings, returnUrl), IsAppleView());
             }
 
             var (address, attempt) = await pocketId.StartAsync(settings).ConfigureAwait(false);

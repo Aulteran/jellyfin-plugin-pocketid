@@ -17,7 +17,7 @@ public static class Pages
         input{box-sizing:border-box;width:100%;padding:.7rem;border:1px solid #777;border-radius:.3rem;background:#222;color:#fff;font:inherit}
         input[readonly]{border-color:#333;color:#bbb}#problem{margin:.5rem 0 0;color:#ff9b91}
         [hidden]{display:none!important}button.plain{background:#333;color:#fff}.number{margin:.5rem 0;font-size:3.5rem;font-weight:700;line-height:1.2;color:#fff}
-        form.approve{text-align:center}#app a{display:block;margin:1rem 0}a.quiet{display:block;margin:1rem 0 0;background:none;color:#00a4dc;font-size:.85rem;text-decoration:underline}
+        form.approve{text-align:center}#app a{display:block;margin:1rem 0;-webkit-touch-callout:none}a.quiet{display:block;margin:1rem 0 0;background:none;color:#00a4dc;font-size:.85rem;text-decoration:underline}
         """;
 
     /// <summary>
@@ -89,9 +89,25 @@ public static class Pages
               show('Something went wrong', 'Your browser could not finish this. Please start again.');
             }
           };
-          // In an app: asks until somebody has answered in the browser. A WebView that has passkeys signs in itself.
+          // In an app: asks until somebody has answered in the browser. An Android WebView that has passkeys signs in itself.
           const wait = () => {
-            if (window.PublicKeyCredential) return location.replace(data.direct);
+            if (data.apple === undefined) {
+              if (window.PublicKeyCredential) return location.replace(data.direct);
+            } else {
+              // Of the apps on Apple devices, only Jellyfin's own says how to open a window on top of itself. A link would
+              // load over this page. It may offer passkeys there that it cannot use, so that is not asked.
+              const shell = window.NativeShell;
+              if (!window.ExpoAppInfo || typeof shell?.openUrl !== 'function') return location.replace(data.direct);
+              let opened = 0;
+              const link = app.querySelector('a');
+              link.addEventListener('click', event => {
+                event.preventDefault();
+                if (Date.now() - opened < 1000) return;
+                opened = Date.now();
+                shell.openUrl(link.href, '_blank');
+              });
+            }
+
             app.hidden = false;
             // A little longer than the server keeps the request, for when it cannot be reached.
             const until = Date.now() + 330000;
@@ -196,18 +212,20 @@ public static class Pages
             """);
 
     /// <summary>
-    /// Makes the page for an Android WebView: a link to the phone's browser, the number that the browser will show, a way
+    /// Makes the page for an app's own view: a link to the phone's browser, the number that the browser will show, a way
     /// back to Jellyfin and a script that waits for the answer. The direct way is only for the script: in a WebView without
-    /// passkeys, Pocket ID leads nowhere and Back does not return from it.
+    /// passkeys, Pocket ID leads nowhere and Back does not return from it. In a view on an Apple device, the script shows the
+    /// page only to Jellyfin's app, which opens the link on top of itself.
     /// </summary>
     /// <param name="response">The response, for its headers.</param>
     /// <param name="settings">The settings.</param>
     /// <param name="id">The ID of the request, for the link.</param>
     /// <param name="number">The number of the request.</param>
     /// <param name="returnUrl">Where to go afterwards, below the public URL.</param>
+    /// <param name="apple">Whether the app is on an Apple device.</param>
     /// <returns>The page.</returns>
     public static ContentResult WaitForBrowser(
-        HttpResponse response, PocketIdSettings settings, string id, int number, string returnUrl)
+        HttpResponse response, PocketIdSettings settings, string id, int number, string returnUrl, bool apple)
     {
         var start = settings.PublicUrl + "/PocketId/start";
         var back = "returnUrl=" + Uri.EscapeDataString(returnUrl[settings.PublicUrl.Length..]);
@@ -224,7 +242,8 @@ public static class Pages
                 <p>Your browser will ask about this number:</p><p class="number">{number}</p><p role="status">Waiting for you to sign in...</p>
                 </div><a id="next" hidden href="{Encode(start)}?{Encode(back)}">Try again</a><a class="quiet" href="{Encode(settings.PublicUrl)}/web/">Back to Jellyfin</a>
                 """,
-            direct);
+            direct,
+            apple);
     }
 
     /// <summary>
@@ -285,10 +304,11 @@ public static class Pages
         string title,
         string text,
         string actions,
-        string? direct = null)
+        string? direct = null,
+        bool apple = false)
     {
         var nonce = Secrets.New();
-        var waits = direct is null ? string.Empty : $" data-direct=\"{Encode(direct)}\"";
+        var waits = direct is null ? string.Empty : $" data-direct=\"{Encode(direct)}\"" + (apple ? " data-apple" : string.Empty);
         var script = ticket is null && direct is null ? string.Empty : $"""
             <noscript><p>This page needs JavaScript.</p></noscript><script nonce="{nonce}">{Script}</script>
             """;

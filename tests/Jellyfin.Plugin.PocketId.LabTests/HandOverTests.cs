@@ -77,6 +77,30 @@ public partial class HandOverTests(ITestOutputHelper output) : SignInTest(output
     }
 
     [Fact]
+    public async Task The_app_on_an_iPhone_gets_a_session_and_is_told_to_tap_Done()
+    {
+        var person = await CreatePersonAsync();
+        using var app = NewBrowser();
+        app.BeAppleApp();
+        using var browser = await OpenBrowserAsync(person.Id);
+        var (_, waiting) = await app.OpenAsync($"{Lab.JellyfinUrl}/PocketId/start");
+        Assert.Contains(" data-apple>", waiting, StringComparison.Ordinal);
+        var (link, _) = await StartAsync(app, "?returnUrl=%2Fweb%2F%23%2Fhome");
+
+        var (status, page) = await browser.GoToAsync(link);
+        Assert.True(status == HttpStatusCode.OK, page);
+        var approved = (await ApproveAsync(browser, page)).Body;
+        Assert.Equal("Tap Done to close this window. Jellyfin then signs you in.", Text(approved["message"]));
+
+        var answer = (await app.PostAsync("/PocketId/handover/wait", new { })).Body;
+        var (completed, session) = await app.CompleteTicketAsync(Text(answer["ticket"]));
+        Assert.True(completed == HttpStatusCode.OK, session.ToJsonString());
+        Assert.Equal(Lab.JellyfinUrl + "/web/#/home", Text(session["returnUrl"]));
+        Assert.Equal(HttpStatusCode.OK, await TokenStatusAsync(Text(session["accessToken"])));
+        Evidence("iPhone app and browser apart: the app got one session after the approval, and the browser said to tap Done");
+    }
+
+    [Fact]
     public async Task Cancel_and_a_wrong_number_end_the_request_and_another_network_has_to_choose()
     {
         var person = await CreatePersonAsync();
@@ -132,6 +156,21 @@ public partial class HandOverTests(ITestOutputHelper output) : SignInTest(output
     {
         using var browser = NewBrowser();
         Assert.Equal(HttpStatusCode.Redirect, (await browser.OpenAsync(Lab.JellyfinUrl + "/PocketId/start")).Status);
+        foreach (var agent in new[]
+        {
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+        })
+        {
+            using var other = NewBrowser();
+            other.BeAgent(agent);
+            Assert.Equal(HttpStatusCode.Redirect, (await other.OpenAsync(Lab.JellyfinUrl + "/PocketId/start")).Status);
+        }
+
+        using var iPhone = NewBrowser();
+        iPhone.BeAppleApp();
+        Assert.Equal(HttpStatusCode.Redirect, (await iPhone.OpenAsync(Lab.JellyfinUrl + "/PocketId/start?direct=true")).Status);
         using var app = NewApp();
         Assert.Equal(HttpStatusCode.Redirect, (await app.OpenAsync(Lab.JellyfinUrl + "/PocketId/start?direct=true")).Status);
         var user = await CreateJellyfinUserAsync(await Lab.JellyfinAdminTokenAsync(), null);

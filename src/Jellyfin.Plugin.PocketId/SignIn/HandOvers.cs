@@ -43,7 +43,8 @@ public sealed record Confirmation(HandOver Request, Approval Approval, string Br
 /// <param name="time">The clock.</param>
 /// <param name="app">Where the app asked from.</param>
 /// <param name="returnUrl">Where the app goes afterwards.</param>
-public sealed class HandOver(TimeProvider time, IPAddress app, string returnUrl)
+/// <param name="apple">Whether the app is on an Apple device.</param>
+public sealed class HandOver(TimeProvider time, IPAddress app, string returnUrl, bool apple = false)
 {
     /// <summary>How long a person has to sign in and answer, and the app to fetch the answer.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
@@ -58,6 +59,9 @@ public sealed class HandOver(TimeProvider time, IPAddress app, string returnUrl)
 
     /// <summary>Gets where the app goes afterwards.</summary>
     public string ReturnUrl => returnUrl;
+
+    /// <summary>Gets a value indicating whether the app is on an Apple device, where people return to it another way.</summary>
+    public bool IsForApple => apple;
 
     /// <summary>Gets a value indicating whether it can still be answered.</summary>
     public bool IsWaiting
@@ -146,10 +150,11 @@ public sealed class HandOvers(TimeProvider time, int capacity, int perNetwork)
     /// <param name="waiter">The secret for the app.</param>
     /// <param name="app">Where the app asked from.</param>
     /// <param name="returnUrl">Where the app goes afterwards.</param>
+    /// <param name="apple">Whether the app is on an Apple device.</param>
     /// <returns>The request.</returns>
-    public HandOver Add(string id, string waiter, IPAddress app, string returnUrl)
+    public HandOver Add(string id, string waiter, IPAddress app, string returnUrl, bool apple = false)
     {
-        var request = new HandOver(time, app, returnUrl);
+        var request = new HandOver(time, app, returnUrl, apple);
         var network = HandOver.Network(app);
         lock (_lock)
         {
