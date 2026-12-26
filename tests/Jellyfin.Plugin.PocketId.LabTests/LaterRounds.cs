@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -349,8 +350,9 @@ public partial class LogTests(ITestOutputHelper output) : LabTest(output)
         var secrets = JellyfinBrowser.SecretsSeen(Lab);
         secrets.Add(Lab.ClientSecret);
         Assert.True(secrets.Count > 100, $"Only {secrets.Count} secrets were written down.");
-        var leaks = lines.Where(l => IdToken().IsMatch(l) || secrets.Any(s => l.Contains(s, StringComparison.OrdinalIgnoreCase)
-            || l.Contains(Uri.EscapeDataString(s), StringComparison.OrdinalIgnoreCase))).ToList();
+        // All at once: the sign-out rounds leave hundreds of thousands of lines.
+        var searched = SearchValues.Create([.. secrets, .. secrets.Select(Uri.EscapeDataString)], StringComparison.OrdinalIgnoreCase);
+        var leaks = lines.Where(l => IdToken().IsMatch(l) || l.AsSpan().ContainsAny(searched)).ToList();
         // Not the line itself: this output is not private.
         Assert.True(leaks.Count == 0, $"{leaks.Count} log lines hold a secret.");
         Evidence($"{secrets.Count} secrets searched for in {lines.Count} lines of {files.Count} files: none found; "
