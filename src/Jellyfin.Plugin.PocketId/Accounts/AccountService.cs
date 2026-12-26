@@ -99,6 +99,7 @@ public sealed partial class AccountService(
     private static readonly TimeSpan PasswordTime = TimeSpan.FromMinutes(1);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly EndedSessions _ended = new(server, time, logger);
 
     /// <summary>Finds or creates the account of someone who has just proved who they are.</summary>
     /// <param name="identity">The person.</param>
@@ -169,7 +170,7 @@ public sealed partial class AccountService(
         catch
         {
             // A session that is not recorded could not be ended from Pocket ID.
-            await server.EndSessionAsync(userId, hash).ConfigureAwait(false);
+            await EndSessionAsync(userId, hash).ConfigureAwait(false);
             throw;
         }
 
@@ -430,7 +431,11 @@ public sealed partial class AccountService(
     }
 
     /// <inheritdoc />
-    public void Dispose() => _gate.Dispose();
+    public void Dispose()
+    {
+        _ended.Dispose();
+        _gate.Dispose();
+    }
 
     private async Task TidyUpAsync()
     {
@@ -581,7 +586,7 @@ public sealed partial class AccountService(
     private async Task SecureAsync(Guid id)
     {
         await server.SecureNewAccountAsync(id).ConfigureAwait(false);
-        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+        await EndAllSessionsAsync(id).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -590,7 +595,7 @@ public sealed partial class AccountService(
     /// </summary>
     private async Task EnableAsync(Guid id)
     {
-        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+        await EndAllSessionsAsync(id).ConfigureAwait(false);
         await server.SetDisabledAsync(id, false).ConfigureAwait(false);
     }
 
@@ -598,7 +603,7 @@ public sealed partial class AccountService(
     private async Task DisableAsync(Guid id)
     {
         await server.SetDisabledAsync(id, true).ConfigureAwait(false);
-        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+        await EndAllSessionsAsync(id).ConfigureAwait(false);
     }
 
     private AccountProblemException Wait(PersonKey person, string? username, WaitingReason reason)

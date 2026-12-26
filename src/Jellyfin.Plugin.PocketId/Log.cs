@@ -54,6 +54,15 @@ internal static partial class Log
     [LoggerMessage(46, LogLevel.Error, "Could not end every session of Jellyfin user {UserId}, whose link was removed. It is tried again at the next sync")]
     public static partial void EndingFailed(ILogger logger, Guid userId, Exception exception);
 
+    [LoggerMessage(47, LogLevel.Information, "A session of Jellyfin user {UserId} came back after it was ended, and was ended again")]
+    public static partial void EndedAgain(ILogger logger, Guid userId);
+
+    [LoggerMessage(48, LogLevel.Error, "Could not check that the ended sessions of Jellyfin user {UserId} stayed ended")]
+    public static partial void EndingAgainFailed(ILogger logger, Guid userId, Exception exception);
+
+    [LoggerMessage(49, LogLevel.Warning, "Too many sessions ended at once to check later that those of Jellyfin user {UserId} stay ended")]
+    public static partial void TooManyToCheck(ILogger logger, Guid userId);
+
     [LoggerMessage(24, LogLevel.Warning, "The linked Jellyfin user {UserId} no longer exists; its link was removed")]
     public static partial void LinkedUserGone(ILogger logger, Guid userId);
 

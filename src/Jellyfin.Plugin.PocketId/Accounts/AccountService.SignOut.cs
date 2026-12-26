@@ -60,7 +60,7 @@ public sealed partial class AccountService
         }
         else if (store.Current.LinkOf(new PersonKey(logout.Issuer, logout.Subject!)) is { } link)
         {
-            await server.EndAllSessionsAsync(link.UserId).ConfigureAwait(false);
+            await EndAllSessionsAsync(link.UserId).ConfigureAwait(false);
             if (store.Current.Sessions.Any(s => s.UserId == link.UserId))
             {
                 store.Update(s => s with { Sessions = s.Sessions.RemoveAll(x => x.UserId == link.UserId) });
@@ -104,7 +104,7 @@ public sealed partial class AccountService
 
         if (server.Find(userId) is not null)
         {
-            // Jellyfin notes the last activity of a session after a request. If the session ends just then, it can come back.
+            // A session can come back, see EndedSessions. One that is back at once is ended here, and told if it stays.
             for (var attempt = 0; attempt == 0 || server.HasSessions(userId); attempt++)
             {
                 if (attempt == 3)
@@ -112,7 +112,7 @@ public sealed partial class AccountService
                     throw new InvalidOperationException("The Jellyfin sessions did not stay ended.");
                 }
 
-                await server.EndAllSessionsAsync(userId).ConfigureAwait(false);
+                await EndAllSessionsAsync(userId).ConfigureAwait(false);
             }
 
             Log.UnlinkedSignedOut(logger, userId);
@@ -121,12 +121,27 @@ public sealed partial class AccountService
         store.Update(s => s with { Ending = s.Ending.Remove(userId) });
     }
 
+    /// <summary>Ends a session, and later once more if it came back.</summary>
+    private async Task EndSessionAsync(Guid userId, string tokenHash)
+    {
+        await server.EndSessionAsync(userId, tokenHash).ConfigureAwait(false);
+        _ended.CheckLater(userId, [tokenHash]);
+    }
+
+    /// <summary>Ends all sessions of a user, and later once more those of them that came back. Not one that began since.</summary>
+    private async Task EndAllSessionsAsync(Guid userId)
+    {
+        var sessions = server.GetSessions(userId);
+        await server.EndAllSessionsAsync(userId).ConfigureAwait(false);
+        _ended.CheckLater(userId, sessions);
+    }
+
     private async Task EndSessionsOfAsync(Func<LinkedSession, bool> isMeant)
     {
         var sessions = store.Current.Sessions.Where(isMeant).ToList();
         foreach (var session in sessions)
         {
-            await server.EndSessionAsync(session.UserId, session.TokenHash).ConfigureAwait(false);
+            await EndSessionAsync(session.UserId, session.TokenHash).ConfigureAwait(false);
         }
 
         if (sessions.Count > 0)

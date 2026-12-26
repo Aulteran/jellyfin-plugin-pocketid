@@ -238,6 +238,10 @@ public sealed class JellyfinServer(
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<string> GetSessions(Guid userId) =>
+        [.. devices.GetDevices(new DeviceQuery { UserId = userId }).Items.Select(d => Secrets.Hash(d.AccessToken))];
+
+    /// <inheritdoc />
     public bool HasSessions(Guid userId) =>
         devices.GetDevices(new DeviceQuery { UserId = userId }).Items.Count > 0 || FindOpen(userId).Count > 0;
 

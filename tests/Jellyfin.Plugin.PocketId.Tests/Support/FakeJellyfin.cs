@@ -159,6 +159,14 @@ internal sealed class FakeJellyfin : IJellyfinServer
         return (true, CheckSignIn(id, device.Address));
     }
 
+    public IReadOnlyList<string> GetSessions(Guid userId)
+    {
+        lock (_lock)
+        {
+            return [.. _tokens.Where(t => t.Value == userId).Select(t => Secrets.Hash(t.Key))];
+        }
+    }
+
     public bool HasSessions(Guid userId)
     {
         lock (_lock)
@@ -187,6 +195,15 @@ internal sealed class FakeJellyfin : IJellyfinServer
         }
 
         return token;
+    }
+
+    /// <summary>Brings back an ended session, as Jellyfin can when a request of it is under way.</summary>
+    public void Restore(string token, Guid userId)
+    {
+        lock (_lock)
+        {
+            _tokens.Add(token, userId);
+        }
     }
 
     public Guid? UserOfToken(string token)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Jellyfin.Plugin.PocketId.Accounts;
 using Jellyfin.Plugin.PocketId.SignOut;
@@ -89,6 +90,83 @@ public sealed class SignOutTests : HostTest
         Assert.Equal(HttpStatusCode.OK, await SendAsync(tokens[sessionFirst ? 1 : 0]));
         Assert.Null(Host.Jellyfin.UserOfToken(mine));
         Assert.Null(Host.Jellyfin.UserOfToken(television));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("sid-1")]
+    public async Task A_session_that_comes_back_is_ended_again_and_a_later_one_stays(string? sessionId)
+    {
+        var mine = await SignInAsync();
+        var user = Host.Jellyfin.UserOfToken(mine)!.Value;
+        var television = Host.Jellyfin.NewToken(user);
+        Host.Clock.HoldsTimers = true;
+
+        // The answer comes although the clock stands still, so it does not wait for the second look.
+        Assert.Equal(HttpStatusCode.OK, await SendAsync(Host.Issuer.CreateLogoutToken(sessionId)));
+        var later = await SignInAsync("sid-2");
+
+        foreach (var wait in new[] { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4) })
+        {
+            await WaitAsync(() => Host.Clock.Waits.Contains(wait));
+            Host.Jellyfin.Restore(mine, user);
+            Host.Clock.Advance(wait);
+            await WaitAsync(() => Host.Jellyfin.UserOfToken(mine) is null);
+        }
+
+        Assert.Equal(user, Host.Jellyfin.UserOfToken(later));
+
+        // Only a logout without a session ID meant the television.
+        Assert.Equal(sessionId is null, Host.Jellyfin.UserOfToken(television) is null);
+    }
+
+    [Fact]
+    public async Task A_session_that_comes_back_after_the_link_was_removed_is_ended_again()
+    {
+        var mine = await SignInAsync();
+        var user = Host.Jellyfin.UserOfToken(mine)!.Value;
+        Host.Clock.HoldsTimers = true;
+        Assert.True(await Host.Accounts.UnlinkAsync(user));
+        await WaitAsync(() => Host.Clock.Waits.Contains(TimeSpan.FromSeconds(1)));
+        Host.Jellyfin.Restore(mine, user);
+        Host.Clock.Advance(TimeSpan.FromSeconds(1));
+        await WaitAsync(() => Host.Jellyfin.UserOfToken(mine) is null);
+    }
+
+    [Fact]
+    public async Task A_second_look_that_fails_is_logged_and_the_next_one_ends_the_session()
+    {
+        var (jellyfin, clock, log) = (new FakeJellyfin(), new TestClock { HoldsTimers = true }, new LogCollector());
+        var user = jellyfin.Add("alice").Id;
+        var token = jellyfin.NewToken(user);
+        using var ended = new EndedSessions(jellyfin, clock, log);
+        jellyfin.Before = _ => throw new IOException("expected");
+        ended.CheckLater(user, [Secrets.Hash(token)]);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await WaitAsync(() => log.Text.Contains("expected", StringComparison.Ordinal));
+        jellyfin.Before = null;
+        await WaitAsync(() => clock.Waits.Contains(TimeSpan.FromSeconds(4)));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        await WaitAsync(() => jellyfin.UserOfToken(token) is null);
+        Assert.DoesNotContain(token, log.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secrets.Hash(token), log.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Stopping_ends_the_waiting()
+    {
+        var (jellyfin, clock) = (new FakeJellyfin(), new TestClock { HoldsTimers = true });
+        var user = jellyfin.Add("alice").Id;
+        var token = jellyfin.NewToken(user);
+        var ended = new EndedSessions(jellyfin, clock, new LogCollector());
+        ended.CheckLater(user, [Secrets.Hash(token)]);
+        ended.Dispose();
+        ended.Dispose();
+        ended.CheckLater(user, [Secrets.Hash(token)]);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await Task.Delay(100);
+        Assert.Equal(user, jellyfin.UserOfToken(token));
+        Assert.Single(clock.Waits);
     }
 
     [Fact]
@@ -496,6 +574,14 @@ public sealed class SignOutTests : HostTest
         }
 
         int Count(string text) => Host.Log.Text.Split(text).Length - 1;
+    }
+
+    private static async Task WaitAsync(Func<bool> done)
+    {
+        for (var watch = Stopwatch.StartNew(); !done(); await Task.Delay(10))
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "It did not happen within 10 seconds.");
+        }
     }
 
     private static Task<HttpResponseMessage> PostAsync(TestBrowser browser, HttpContent content, string query = "") =>

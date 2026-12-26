@@ -70,6 +70,50 @@ public class SignOutTests(ITestOutputHelper output) : ScimTest(output)
     }
 
     [Fact]
+    public async Task A_session_in_heavy_use_is_gone_for_good_after_a_sign_out()
+    {
+        // Jellyfin writes a session down again when a request of it names another device or version. A request that does
+        // this while the session ends can bring it back, so here many do.
+        const int Rounds = 5;
+        var person = await CreatePersonAsync();
+        var survived = 0;
+        for (var round = 0; round < Rounds; round++)
+        {
+            using var browser = await OpenBrowserAsync(person.Id);
+            var (_, token) = await browser.SignInAsync();
+            using var stop = new CancellationTokenSource();
+            var workers = Enumerable.Range(0, 24).Select(n => HammerAsync(token, n, stop.Token)).ToArray();
+            await Task.Delay(TimeSpan.FromMilliseconds(300));
+            await browser.PocketId.SignOutAsync();
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            await stop.CancelAsync();
+            await Task.WhenAll(workers);
+
+            // Long enough for the plugin to have looked again.
+            await Task.Delay(TimeSpan.FromSeconds(6));
+            survived += await TokenStatusAsync(token) == HttpStatusCode.Unauthorized ? 0 : 1;
+        }
+
+        Evidence($"{Rounds} sign-outs during 24 requests at a time: {survived} sessions still there 6 s later");
+        Assert.Equal(0, survived);
+    }
+
+    /// <summary>Sends one request after another with a token, each as from another version of the app.</summary>
+    private async Task HammerAsync(string token, int worker, CancellationToken stop)
+    {
+        for (var request = 0; !stop.IsCancellationRequested; request++)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Get, $"{Lab.JellyfinUrl}/Users/Me");
+            message.Headers.TryAddWithoutValidation(
+                "Authorization",
+                $"MediaBrowser Client=\"Lab\", Device=\"Lab {worker}\", DeviceId=\"lab-hammer\", Version=\"{request}\", Token=\"{token}\"");
+
+            // Whatever the answer is. Only what is left afterwards counts.
+            using var response = await Lab.Http.SendAsync(message, CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task Which_token_Pocket_ID_sends_in_which_case()
     {
         await using var recorder = await LogoutRecorder.StartAsync(Lab);

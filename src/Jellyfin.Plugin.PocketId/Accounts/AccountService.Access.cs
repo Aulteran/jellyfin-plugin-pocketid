@@ -313,7 +313,7 @@ public sealed partial class AccountService
         var id = link.UserId;
         var disabledByPlugin = link.DisabledByPlugin;
         uint? version = null;
-        await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+        await EndAllSessionsAsync(id).ConfigureAwait(false);
         if (server.Find(id) is { IsAdministrator: false })
         {
             // Again after disabling, for someone who signed in with a password just before. And Jellyfin saves the
@@ -328,7 +328,7 @@ public sealed partial class AccountService
                 // Without a version, somebody else disabled it a moment earlier, and it is theirs.
                 version = await server.SetDisabledAsync(id, true).ConfigureAwait(false);
                 disabledByPlugin = version is not null;
-                await server.EndAllSessionsAsync(id).ConfigureAwait(false);
+                await EndAllSessionsAsync(id).ConfigureAwait(false);
             }
 
             Log.Closed(logger, id, link.Access);

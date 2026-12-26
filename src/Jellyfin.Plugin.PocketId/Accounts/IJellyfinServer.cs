@@ -168,6 +168,11 @@ public interface IJellyfinServer
     /// <returns>A task.</returns>
     Task EndAllSessionsAsync(Guid userId);
 
+    /// <summary>Lists the sessions of a user that have an access token.</summary>
+    /// <param name="userId">The user ID.</param>
+    /// <returns>The tokens' hashes, from <see cref="Secrets.Hash"/>.</returns>
+    IReadOnlyList<string> GetSessions(Guid userId);
+
     /// <summary>Says whether a user has any session.</summary>
     /// <param name="userId">The user ID.</param>
     /// <returns>Whether there is one.</returns>
