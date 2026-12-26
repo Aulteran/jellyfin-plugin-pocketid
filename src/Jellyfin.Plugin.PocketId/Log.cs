@@ -9,6 +9,12 @@ namespace Jellyfin.Plugin.PocketId;
 /// </summary>
 internal static partial class Log
 {
+    [LoggerMessage(53, LogLevel.Warning, "The Pocket ID login presentation was edited in Jellyfin branding and was left unchanged")]
+    public static partial void LoginPresentationEdited(ILogger logger);
+
+    [LoggerMessage(54, LogLevel.Warning, "Could not update the Pocket ID login presentation in Jellyfin branding")]
+    public static partial void LoginPresentationFailed(ILogger logger);
+
     [LoggerMessage(1, LogLevel.Error, "The Pocket ID plugin is off because {File} cannot be used: {Condition}. See docs/ARCHITECTURE.md")]
     public static partial void StoreUnavailable(ILogger logger, string file, StoreCondition condition);
 

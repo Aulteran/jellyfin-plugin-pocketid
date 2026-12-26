@@ -144,6 +144,8 @@ administrator can always use a password.
 
 This signs nobody out. Sessions that are open stay open.
 
+With global refusal and the Pocket ID login button installed, compatible Jellyfin Web versions hide the standard username and password fields. Choose **Admin Login** to reveal the recovery form. Quick Connect remains available. Unsupported or customized web clients fall back to the standard form. The server still enforces the password setting.
+
 ## What to expect
 
 | In Pocket ID you | In Jellyfin |

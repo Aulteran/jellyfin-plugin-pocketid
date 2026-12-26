@@ -61,7 +61,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
     /// Jellyfin from starting.
     /// </summary>
     private sealed class StartupRecovery(
-        StateStore store, AccountService accounts, IJellyfinServer server, ILogger<StartupRecovery> logger) : IHostedService
+        StateStore store, AccountService accounts, IJellyfinServer server, LoginButton button, ILogger<StartupRecovery> logger) : IHostedService
     {
         public async Task StartAsync(CancellationToken cancellationToken)
         {
@@ -74,6 +74,9 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
             {
                 return;
             }
+
+            button.TrySetPasswordPresentation(store.Current.Passwords.Mode == PasswordMode.RefuseEveryone
+                ? store.Current.Settings?.PublicUrl : null, logger);
 
             try
             {

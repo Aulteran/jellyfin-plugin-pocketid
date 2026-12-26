@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using Jellyfin.Plugin.PocketId.Accounts;
+using Jellyfin.Plugin.PocketId.Admin;
 using Jellyfin.Plugin.PocketId.Pictures;
 using Jellyfin.Plugin.PocketId.State;
 using MediaBrowser.Common.Extensions;
@@ -30,6 +31,17 @@ public sealed class SignInController(
     SignInLogLimit log,
     ILogger<SignInController> logger) : ControllerBase
 {
+    /// <summary>Returns the optional login styles only while the global password restriction is active.</summary>
+    /// <returns>A stylesheet, or an empty stylesheet when the restriction is inactive.</returns>
+    [HttpGet("login.css")]
+    [AllowAnonymous]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public IActionResult Styles() => Content(
+        store.Condition == StoreCondition.Ready && store.Current.Passwords.Mode == PasswordMode.RefuseEveryone
+            ? LoginButton.PresentationStyles
+            : string.Empty,
+        "text/css");
+
     /// <summary>Sends the browser to Pocket ID.</summary>
     /// <param name="returnUrl">Where to go afterwards, below the public URL. Only the web client is possible.</param>
     /// <param name="link">Whether to link the account that asked for it just before, instead of signing in.</param>

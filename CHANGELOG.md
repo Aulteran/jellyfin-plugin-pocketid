@@ -19,6 +19,7 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
 - **Removing a link signs the person out everywhere**, also on TVs. The account itself stays as it is.
 - **Passwords as you like.** Leave them on, refuse them for some people, or refuse them for everybody but one recovery
   administrator, who can always get in.
+- **A simpler web login when passwords are refused globally.** Compatible Jellyfin Web clients hide the standard fields when the Pocket ID button is installed. **Admin Login** reveals the recovery form and Quick Connect remains available. The server enforces the password setting even when the standard form is shown.
 - **Profile pictures** are copied from Pocket ID after a sign-in. One that somebody set in Jellyfin stays.
 - **A page in the dashboard** in five tabs: an overview with the setup steps, the state and everything that needs your
   attention, then connection, people, sync and passwords. It works on a phone and with the keyboard alone.
@@ -31,7 +32,7 @@ The first version. It makes Pocket ID the place where you manage who can use Jel
 
 **Known limits**
 
-- Tested only on macOS with Apple silicon, and only in Chromium browsers. Not tried: Safari, Firefox and a real phone.
+- The automated lab runs on macOS with Apple silicon. An earlier build was piloted on Windows with Jellyfin 12.4; desktop Firefox and Android Chrome sign-in and playback passed alongside other plugins. The newer settings page was checked in Chromium in the lab. Safari and real TVs remain untested.
 - If about eight people or more lose access in one change, Pocket ID 3.4.0 does not tell Jellyfin about all of them at
   once. The others are signed out at the next sync, or when you click **Sync now** in Pocket ID.
 - Somebody who has just lost access can still use their Jellyfin password, if it is allowed, until the next sync. That is

@@ -1,4 +1,5 @@
 using Jellyfin.Plugin.PocketId.Admin;
+using Jellyfin.Plugin.PocketId.Tests.Support;
 
 namespace Jellyfin.Plugin.PocketId.Tests;
 
@@ -7,6 +8,39 @@ public sealed class LoginButtonTests
 {
     private const string Url = "https://example.com";
     private static readonly string Button = LoginButton.Create(Url);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("# Welcome\r\n\r\nKeep this text.")]
+    public void Password_presentation_preserves_branding_and_can_be_updated_and_removed(string text)
+    {
+        var server = new FakeJellyfin { LoginText = LoginButton.Add(text, Url) };
+        var button = new LoginButton(server);
+        var original = server.LoginText;
+        Assert.True(button.SetPasswordPresentation(Url));
+        var installed = server.LoginText;
+        Assert.Contains("Admin Login", installed, StringComparison.Ordinal);
+        Assert.Contains("/PocketId/login.css", installed, StringComparison.Ordinal);
+        Assert.True(button.SetPasswordPresentation(Url));
+        Assert.Equal(installed, server.LoginText);
+        Assert.True(button.SetPasswordPresentation("https://other.example"));
+        Assert.Contains("https://other.example/PocketId/login.css", server.LoginText, StringComparison.Ordinal);
+        Assert.True(button.SetPasswordPresentation(null));
+        Assert.Equal(original, server.LoginText);
+    }
+
+    [Fact]
+    public void Edited_password_presentation_is_left_alone()
+    {
+        var server = new FakeJellyfin();
+        var button = new LoginButton(server);
+        Assert.True(button.SetPasswordPresentation(Url));
+        server.LoginText = server.LoginText!.Replace("Admin Login", "Edited", StringComparison.Ordinal);
+        var edited = server.LoginText;
+        Assert.False(button.SetPasswordPresentation(null));
+        Assert.False(button.SetPasswordPresentation(Url));
+        Assert.Equal(edited, server.LoginText);
+    }
 
     [Theory]
     [InlineData("")]

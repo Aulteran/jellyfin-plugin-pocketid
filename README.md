@@ -8,34 +8,32 @@
 </p>
 
 > [!IMPORTANT]
-> **Version 1 is complete, but not released yet.** It is tested in a lab with Jellyfin 12.0 and 12.4 and Pocket ID 3.4.0. A trial on a real server comes next, then the first public release.
+> **Version 1 is not released yet.** It has been tested in a lab with Jellyfin 12.0 and 12.4 and Pocket ID 3.4.0. An earlier build was also piloted on Windows. A public release is still pending.
 >
 > Until then, you can build the zip yourself and [install it by hand](docs/INSTALL.md). Use a test server first.
 
 <p align="center">
-  <a href="#why-youd-want-this">Why</a> ·
+  <a href="#get-started">Get started</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-you-get">Features</a> ·
   <a href="#what-happens-when">What happens when</a> ·
   <a href="#good-to-know">Good to know</a> ·
-  <a href="#get-started">Get started</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
 **Pocket ID for Jellyfin** is an unofficial, open-source plugin that connects two things you host yourself: [Jellyfin](https://jellyfin.org/), your media server, and [Pocket ID](https://pocket-id.org/), a sign-in service that uses passkeys. It is not affiliated with or endorsed by either project.
 
-## Why you'd want this
+## Get started
 
-You run Jellyfin for family and friends. So you also run the help desk.
-
-| Without it | With it |
+| You'll need | |
 |---|---|
-| Create each account by hand | Add the person to one Pocket ID group |
-| Invent a password and send it to them | They use a passkey: a fingerprint, a face or a device PIN |
-| Reset the password they forgot | New accounts have no Jellyfin password to remember |
-| Remember to shut off old accounts | Remove them from the group |
+| **Jellyfin** | 12.0 or later. Tested with 12.0 and 12.4 |
+| **Pocket ID** | 3.4.0 or later, with SCIM turned on |
+| **HTTPS** | For both, and each must be able to reach the other |
 
-You decide who's in. The plugin does the account work.
+1. **[Install the plugin](docs/INSTALL.md)** on a test server. Before the first release, build the zip and install it by hand. Catalogue instructions are in the guide for when a release is available.
+2. **[Set it up](docs/SETUP.md).** It takes about half an hour.
+3. **[Connect the TVs](docs/QUICK-CONNECT.md)** with Quick Connect.
 
 ## How it works
 
@@ -70,7 +68,7 @@ Join the group and a Jellyfin account appears, with access to every library. Lea
 One click adds a **Sign in with Pocket ID** button to the login page. TVs and apps use Jellyfin's own [Quick Connect](docs/QUICK-CONNECT.md): the screen shows a short code, and people approve it in a browser where they're already signed in. Nobody types a password with a remote.
 
 ### Passwords, until you're ready
-Existing passwords keep working by default. Later, you can refuse them for the people you choose, or for everyone except your recovery administrator. The server enforces the choice, not just the login page, and you can reverse it.
+Existing passwords keep working by default. Later, you can refuse them for the people you choose, or for everyone except your recovery administrator. With global refusal and the Pocket ID login button installed, compatible Jellyfin Web versions hide the standard sign-in fields. **Admin Login** reveals the recovery form. Quick Connect remains available. Unsupported or customized web clients fall back to the standard form. The server still enforces the password setting, and you can reverse it.
 
 ### A way back in
 Your **recovery administrator** is a local Jellyfin account that is never linked to Pocket ID and can always use a password. The plugin won't refuse anyone's password until that account is ready.
@@ -79,7 +77,7 @@ Your **recovery administrator** is a local Jellyfin account that is never linked
 The plugin sets library access once, when it creates an account. Limit a child to the kids' library and it stays that way. Administrator rights are managed only in Jellyfin.
 
 ### One page to run it
-In Jellyfin's dashboard you'll find the settings, a connection test, the linked accounts, anyone waiting for you, and warnings about what needs your attention.
+In Jellyfin's dashboard, open **Pocket ID**. The five tabs are **Overview**, **Connection**, **People**, **Sync** and **Passwords**. Overview summarizes warnings and links to the settings that need attention. Connection includes the connection test, and People shows linked accounts and anyone waiting for you.
 
 ### Familiar faces
 Profile pictures come along from Pocket ID at sign-in. A picture set by hand in Jellyfin stays.
@@ -106,21 +104,9 @@ Pocket ID syncs about five minutes after your last change, or at once when you c
 - **Many people at once.** If about eight or more people lose access in one change, Pocket ID 3.4.0 doesn't tell Jellyfin about all of them right away. The rest are signed out at the next sync, so click **Sync now**.
 - **A film that's already playing.** One that is open in direct play doesn't stop when someone loses access.
 - **Administrators.** A linked administrator who loses access can still use a Jellyfin password, unless you refuse passwords for them or for everyone. Act on the warning.
-- **Where it's been tested.** Only on a Mac with Apple silicon and in Chromium browsers. Real phones and TVs, Safari, Firefox, Jellyfin on Linux or in a container, large libraries and other plugins alongside it haven't been tried yet.
+- **Where it’s been tested.** The current lab runs on Apple silicon. An earlier build was piloted with Jellyfin 12.4 on Windows, with successful desktop Firefox and Android Chrome sign-in and playback alongside other plugins. The newer settings page has only been checked in Chromium in the lab. Safari and real TVs remain untested.
 
 The setup guide has [the details and the other known limits](docs/SETUP.md#what-to-expect).
-
-## Get started
-
-| You'll need | |
-|---|---|
-| **Jellyfin** | 12.0 or later. Tested with 12.0 and 12.4 |
-| **Pocket ID** | 3.4.0 or later, with SCIM turned on |
-| **HTTPS** | For both, and each must be able to reach the other |
-
-1. **[Install the plugin](docs/INSTALL.md)** on a test server. For now, that means building the zip and copying it over by hand.
-2. **[Set it up](docs/SETUP.md).** It takes about half an hour.
-3. **[Connect the TVs](docs/QUICK-CONNECT.md)** with Quick Connect.
 
 ## Documentation
 
@@ -139,8 +125,6 @@ See also the [changelog](CHANGELOG.md) and the [record of what was tested](docs/
 
 ## Status and roadmap
 
-- **Done:** version 1 is built and tested in the lab.
-- **Next:** a trial on a real server, then the first public release.
 - **Not in version 1:** SAML, other sign-in services, more than one group, library or administrator rights from groups, or changes to Jellyfin's own apps.
 
 Want to know when it's released? Choose **Watch → Custom → Releases** at the top of this repository.

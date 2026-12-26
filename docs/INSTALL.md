@@ -1,7 +1,8 @@
 # Installing and updating
 
-> **There is no public release yet.** You cannot download the plugin or find it in Jellyfin's catalogue today. Until then the
-> way to install it is [by hand](#install-it-by-hand), with a zip that you build yourself. Use a test server first.
+> **Before the first release**
+> There is no published zip or working catalogue repository yet. Build the zip
+> [by hand](#install-it-by-hand) for now. Use a test server first.
 
 The plugin needs **Jellyfin 12.0 or later**. An older one does not load it.
 
@@ -15,7 +16,7 @@ This takes a few minutes. You need to be able to put files on the server that Je
 python3 scripts/lab.py build
 ```
 
-The zip is `artifacts/pocketid_1.0.0.0.zip`. The numbers are the version. If yours has others, use them below too.
+Run this from the repository root. The zip is `artifacts/pocketid_1.0.0.0.zip`. The numbers are the version. If yours has others, use them below too. The examples assume you have copied the zip to your current folder on the Jellyfin server.
 
 **2. Find Jellyfin's plugins folder.** Open Jellyfin's Dashboard as an administrator and look for **Program Data** near the bottom of the
 page. The plugins folder is `plugins` in the folder that is named there. Usually:
@@ -25,7 +26,7 @@ page. The plugins folder is `plugins` in the folder that is named there. Usually
 | in a container, from Jellyfin's own image | `/config/plugins` in the container, so `plugins` in the folder that you mounted as `/config` |
 | on Debian or Ubuntu, from Jellyfin's packages | `/var/lib/jellyfin/plugins` |
 
-In a container, the Dashboard shows the folder as the container sees it.
+In a container, the Dashboard shows the folder as the container sees it. Use the corresponding mounted folder on the host, or copy the files into the container.
 
 **3. Stop Jellyfin.**
 
@@ -63,7 +64,7 @@ you which: `ls -ln`.
 **6. Start Jellyfin.**
 
 **7. Check it.** Sign in as an administrator, open the Dashboard and then **Plugins**. "Pocket ID for Jellyfin (unofficial)" must be
-there and be active, with the version from the zip. In the menu on the left there is now **Pocket ID**. Nothing else has changed yet:
+there and be active, with the version from the zip. In the menu on the left there is now **Pocket ID**. Open it to see **Overview**, **Connection**, **People**, **Sync** and **Passwords**. Overview shows warnings and links to the relevant tab. Nothing else has changed yet:
 the plugin does nothing until you give it its settings.
 
 Jellyfin's pages may show you a list that is up to a minute old, also when you load the page again. If something is missing, wait a
@@ -85,10 +86,10 @@ to add or repair one file, because Jellyfin remembers in that folder that the pl
 
 ## Install it from the catalogue
 
-**Not possible yet.** This will work after the first release:
+**Available after the first release.** The planned repository address below does not work yet. Check the release notes for the published address before adding it. Once the release is available:
 
 1. Open Dashboard, **Plugins**, **Manage Repositories**, and **New Repository**. Enter a **Repository Name**, such as `Pocket ID`, and
-   as **Repository URL** this address, which leads nowhere today. Click **Add**.
+   as **Repository URL** the address below. Click **Add**.
 
    ```text
    https://github.com/Aulteran/jellyfin-plugin-pocketid/releases/latest/download/repository.json

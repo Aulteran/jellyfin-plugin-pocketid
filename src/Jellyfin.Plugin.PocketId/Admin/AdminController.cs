@@ -94,6 +94,10 @@ public sealed class AdminController(
         }
 
         Log.SettingsChanged(logger);
+        if (store.Current.Passwords.Mode == PasswordMode.RefuseEveryone)
+        {
+            UpdateLoginPresentation();
+        }
         return NoContent();
     });
 
@@ -279,6 +283,7 @@ public sealed class AdminController(
         }
 
         await accounts.SetPasswordsAsync(mode, body!.Selected).ConfigureAwait(false);
+        UpdateLoginPresentation();
         return Ok(DescribePasswords());
     });
 
@@ -330,6 +335,12 @@ public sealed class AdminController(
         Title = refusal.Title,
         Message = refusal.Message,
     }) { StatusCode = refusal.Status };
+
+    private void UpdateLoginPresentation()
+    {
+        var state = store.Current;
+        button.TrySetPasswordPresentation(state.Passwords.Mode == PasswordMode.RefuseEveryone ? state.Settings?.PublicUrl : null, logger);
+    }
 
     private static async Task<IActionResult> RunAsync(Func<Task<IActionResult>> action)
     {
