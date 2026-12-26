@@ -9,7 +9,8 @@ plugin does nothing.
 
 New sign-ins need a password:
 
-- The **recovery administrator** can always use one.
+- The **recovery administrator** can always use one. If the login page shows no password fields, choose **Admin Login**
+  first.
 - Everybody else can if passwords are allowed. Accounts that the plugin created have a random password that
   nobody knows. As the recovery administrator, set one for whoever needs it: Dashboard, **Users**, the person,
   **Password**.
@@ -23,11 +24,12 @@ tab.
 
 Try these in order:
 
-1. **Sign in as the recovery administrator**, with its password.
+1. **Sign in as the recovery administrator**, with its password. If there are no password fields, choose **Admin Login**
+   first.
 2. **Sign in with Pocket ID as a Jellyfin administrator**, if you linked one.
 3. **Use a device that is still signed in** as an administrator.
-4. **You forgot the recovery password:** on Jellyfin's login page choose **Forgot Password** and type the
-   recovery administrator's name. Jellyfin writes a PIN into a file on the server and shows the file's name.
+4. **You forgot the recovery password:** on Jellyfin's login page choose **Forgot Password**, which may be below the
+   window that **Admin Login** opens, and type the recovery administrator's name. Jellyfin writes a PIN into a file on the server and shows the file's name.
    Enter the PIN within 30 minutes. It is then the new password, so change it at once. This is a function of
    Jellyfin and works only from your home network.
 5. **The recovery administrator is disabled**, for example after too many wrong passwords: another administrator

@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using Jellyfin.Plugin.PocketId.Admin;
 using Jellyfin.Plugin.PocketId.Tests.Support;
 
@@ -140,5 +142,88 @@ public sealed class LoginButtonTests
         Assert.DoesNotContain("<script", button, StringComparison.Ordinal);
         Assert.Equal(2, button.Split("<form").Length);
         Assert.DoesNotContain('\n', button);
+    }
+
+    [Fact]
+    public void Login_styles_apply_only_to_a_capable_browser_on_a_page_with_the_button_and_the_marker()
+    {
+        const string guard = "@supports selector(:has(*)) and selector(&)";
+        const string scope = """#loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login)""";
+        Assert.StartsWith(guard + " {", LoginButton.PresentationStyles, StringComparison.Ordinal);
+
+        // Reading the declarations also proves that the braces are balanced.
+        var declarations = Declarations(LoginButton.PresentationStyles);
+        Assert.NotEmpty(declarations);
+        Assert.All(declarations, d => Assert.Equal([guard, scope], d.Blocks.Take(2)));
+    }
+
+    [Theory]
+    [InlineData("script")]
+    [InlineData("url(")]
+    [InlineData("@import")]
+    [InlineData("expression(")]
+    [InlineData("<")]
+    public void Login_styles_load_and_run_nothing(string text) =>
+        Assert.DoesNotContain(text, LoginButton.PresentationStyles, StringComparison.OrdinalIgnoreCase);
+
+    [Fact]
+    public void Forgot_password_can_be_used_while_the_admin_window_is_open()
+    {
+        const string closed = "&:not(:has(#pocketid-admin-login:checked))";
+        const string open = "&:has(#pocketid-admin-login:checked)";
+        var declarations = Declarations(LoginButton.PresentationStyles);
+
+        // Whatever hides it, by its name or with the other buttons, is for the closed window or leaves it out.
+        var hiding = declarations
+            .Where(d => d.Text.StartsWith("display: none", StringComparison.Ordinal) || d.Text.StartsWith("visibility: hidden", StringComparison.Ordinal))
+            .Select(d => string.Join(' ', d.Blocks.Skip(2)))
+            .Where(s => s.Contains("btnForgotPassword", StringComparison.Ordinal) || s.Contains("emby-button", StringComparison.Ordinal))
+            .ToList();
+        Assert.NotEmpty(hiding);
+        Assert.All(hiding, s => Assert.True(
+            s.StartsWith(closed, StringComparison.Ordinal) || s.Contains(":not(.btnForgotPassword)", StringComparison.Ordinal), s));
+
+        // With the window open it is put in front of the backdrop.
+        Assert.Contains(declarations, d => d.Text == "z-index: 1201"
+            && d.Blocks.Skip(2).SequenceEqual([open, "& .readOnlyContent > .btnForgotPassword"]));
+    }
+
+    // Each declaration, with the blocks around it from the outermost one. Enough for the plugin's own styles.
+    private static List<(string[] Blocks, string Text)> Declarations(string styles)
+    {
+        var declarations = new List<(string[] Blocks, string Text)>();
+        var blocks = new List<string>();
+        var buffer = new StringBuilder();
+        foreach (var c in Regex.Replace(styles, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline))
+        {
+            if (c is not ('{' or '}' or ';'))
+            {
+                buffer.Append(c);
+                continue;
+            }
+
+            var text = buffer.ToString().Trim();
+            buffer.Clear();
+            if (c == '{')
+            {
+                blocks.Add(text);
+                continue;
+            }
+
+            if (text.Length > 0)
+            {
+                declarations.Add(([.. blocks], text));
+            }
+
+            if (c == '}')
+            {
+                Assert.NotEmpty(blocks);
+                blocks.RemoveAt(blocks.Count - 1);
+            }
+        }
+
+        Assert.Empty(blocks);
+        Assert.Empty(buffer.ToString().Trim());
+        return declarations;
     }
 }

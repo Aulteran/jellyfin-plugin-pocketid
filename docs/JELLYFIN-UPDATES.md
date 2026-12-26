@@ -127,6 +127,7 @@ For somebody who knows the code. Look at these parts of Jellyfin in the differen
 | The row version of a permission | `DisabledVersion` | [Assumptions](ASSUMPTIONS.md#jellyfins-row-version-of-the-disabled-setting) |
 | What the web client keeps in `localStorage` | `Pages.cs` | [Signing in](ARCHITECTURE.md#signing-in) |
 | How the login page shows the login disclaimer | `LoginButton.cs` | [The login button](ARCHITECTURE.md#the-login-button) |
+| The class names and layout of the login page | `LoginPresentation.cs` | [The login page without passwords](ARCHITECTURE.md#the-login-page-without-passwords) |
 | `InstallationManager`, `PackageInfo`, `VersionInfo`, `PluginManager` | The repository file | [Making a release](RELEASING.md#the-repository-file-by-hand) |
 
 Then do what is [checked by hand](TESTING.md#checked-by-hand) in a browser.

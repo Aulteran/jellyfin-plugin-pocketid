@@ -6,23 +6,73 @@ namespace Jellyfin.Plugin.PocketId.Admin;
 public sealed partial class LoginButton
 {
     // Jellyfin sanitizes the login disclaimer. Load the stylesheet through its Custom CSS setting.
-    // If the stylesheet cannot load, the hidden checkbox stays hidden and Jellyfin remains usable.
+    // If the stylesheet cannot load, or the browser lacks :has() or CSS nesting, the hidden checkbox
+    // stays hidden and Jellyfin's normal form remains usable.
     internal const string PresentationStyles = """
-        @supports selector(:has(*)) {
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) .visualLoginForm,
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) .btnManual,
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login):not(:has(#pocketid-admin-login:checked)) .btnForgotPassword,
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login):not(:has(#pocketid-admin-login:checked)) .manualLoginForm { display: none !important; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login):has(#pocketid-admin-login:checked) .manualLoginForm { display: block !important; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login):has(#pocketid-admin-login:checked) .manualLoginForm .btnCancel { display: none !important; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) .pocketid-admin-login-label[hidden] { display: block !important; cursor: pointer; margin: 1em auto; text-align: center; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) #pocketid-admin-login { position: absolute; width: 1px; height: 1px; opacity: 0; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) .pocketid-admin-login-label span { display: inline-block; padding: .65em 1.2em; border: 1px solid currentColor; border-radius: 4px; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) #pocketid-admin-login:focus-visible + span { outline: 2px solid currentColor; outline-offset: 3px; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) #pocketid-admin-login:focus-visible:checked ~ .pocketid-admin-back { outline: 2px solid currentColor; outline-offset: 3px; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) .pocketid-admin-back,
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) #pocketid-admin-login:checked + .pocketid-admin-open { display: none !important; }
-        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) #pocketid-admin-login:checked ~ .pocketid-admin-back { display: inline-block !important; }
+        @supports selector(:has(*)) and selector(&) {
+        #loginPage:has(.pocketid-button button[type="submit"]):has(.pocketid-admin-login-label[hidden] #pocketid-admin-login) {
+            /* One column. The wrappers step aside, so that Jellyfin's buttons and the plugin's share it. */
+            & .visualLoginForm, & .btnManual, & .manualLoginForm .btnCancel { display: none !important; }
+            & .loginDisclaimerContainer, & .loginDisclaimer { display: contents; }
+            & .readOnlyContent {
+                display: flex; flex-direction: column; justify-content: center; gap: .75em;
+                box-sizing: border-box; width: 100%; max-width: 21em; min-height: 65vh; margin: 0 auto !important; text-align: center;
+            }
+            /* Negative orders: everything else, bare text included (no selector reaches it), keeps order 0 and comes last. */
+            & .readOnlyContent > *, & .loginDisclaimer > * { margin: 0; text-align: center; }
+            & .loginDisclaimer > :is(ul, ol) { margin-inline: auto; }
+            & .loginDisclaimer > .pocketid-button { order: -4; }
+            & .readOnlyContent > .btnQuick { order: -3; }
+            & .readOnlyContent > .btnSelectServer { order: -2; }
+            & .loginDisclaimer > .pocketid-password-help { order: -1; }
+
+            /* The same shape for every button. */
+            & .emby-button.block { margin: 0; padding: .95em 1em; border-radius: .6em; line-height: 1.2; }
+            & .readOnlyContent > .emby-button:not(:hover, :focus) { background: rgba(128, 128, 128, .28); }
+            & .emby-button.block:focus-visible { outline: 2px solid currentColor !important; outline-offset: 3px; }
+
+            /* Admin Login: a quiet link. The hidden checkbox remembers whether the window is open. */
+            & .pocketid-admin-login-label[hidden] { display: inline-block !important; cursor: pointer; }
+            & #pocketid-admin-login { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+            & .pocketid-admin-open { display: inline-block; padding: .6em 1em; border-radius: .6em; font-size: .9em; opacity: .75; }
+            & .pocketid-admin-open:hover { opacity: 1; text-decoration: underline; }
+            & #pocketid-admin-login:focus-visible + .pocketid-admin-open { outline: 2px solid currentColor; opacity: 1; }
+            & .pocketid-admin-back { display: none; }
+
+            &:not(:has(#pocketid-admin-login:checked)) :is(.manualLoginForm, .btnForgotPassword) { display: none !important; }
+
+            /* The window. Its backdrop is part of the checkbox's label, so a click outside the window closes it.
+               Above the header of Jellyfin's default layout (1100), below its dialogs and messages. */
+            &:has(#pocketid-admin-login:checked) {
+                & .manualLoginForm {
+                    display: block !important; position: fixed; inset: 0 0 6em; z-index: 1201;
+                    box-sizing: border-box; width: calc(100% - 2em); max-width: 23em;
+                    height: fit-content; max-height: calc(100% - 7em); margin: auto; padding: 1.5em; overflow: auto;
+                    border-radius: 1em; background: var(--jf-palette-background-paper, #202020);
+                    box-shadow: 0 1em 3em rgba(0, 0, 0, .5);
+                }
+                & .manualLoginForm .sectionTitle { margin: 0 0 1em; }
+                & .manualLoginForm .inputContainer { margin-bottom: 1.2em; }
+                & .pocketid-admin-back {
+                    display: flex; align-items: flex-end; justify-content: center; position: fixed; inset: 0; z-index: 1200;
+                    box-sizing: border-box; padding: 1.2em; background: rgba(0, 0, 0, .75); color: #fff;
+                }
+                & #pocketid-admin-login:focus-visible ~ .pocketid-admin-back { text-decoration: underline; }
+                /* Recovery needs it. It stands between the window and the way back. */
+                & .readOnlyContent > .btnForgotPassword {
+                    position: fixed; inset: auto 0 3.2em; z-index: 1201; width: fit-content; margin: auto; padding: .6em 1em;
+                    background: none; color: #fff; font-size: .9em; font-weight: inherit;
+                }
+                & .btnForgotPassword:is(:hover, :focus) { text-decoration: underline; }
+                /* Behind the window, nothing can be reached with the Tab key. */
+                & .readOnlyContent > .emby-button:not(.btnForgotPassword), & .loginDisclaimer > :not(.pocketid-password-help) { visibility: hidden; }
+                @media (max-height: 30em) {
+                    & .manualLoginForm { padding: 1em 1.5em; }
+                    & .manualLoginForm .sectionTitle { display: none; }
+                    & .manualLoginForm .inputContainer { margin-bottom: .5em; }
+                }
+            }
+        }
         }
         """;
 
